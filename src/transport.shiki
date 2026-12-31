@@ -1,0 +1,65 @@
+import fem
+import solid
+import std.sparse as sp
+
+/// Volume-weighted projection of hydrostatic stress onto shared nodes.
+pub fn mean_stress(m: fem.Mesh, stress: Array[solid.Stress]) -> Result[Array[F64], String] {
+  let cells = m.cells()
+  if cells.len() != stress.len() { return Err("expected one stress per cell") }
+  let mut sum = Array.filled(m.vertices().len(), 0.0)
+  let mut weight = Array.filled(sum.len(), 0.0)
+  for t in 0..<cells.len() {
+    let e = cells[t]
+    for i in e.nodes {
+      sum[i] = sum[i] + e.measure * stress[t].mean
+      weight[i] = weight[i] + e.measure
+    }
+  }
+  for i in 0..<sum.len() { sum[i] = sum[i] / weight[i] }
+  Ok(sum)
+}
+
+/// Backward Euler for J = -D (grad c + c grad psi), blocking boundaries.
+/// psi = (z F V - Omega sigma_mean)/(R T). Solve for w = c exp(psi).
+pub fn drift_step(m: fem.Mesh, diffusivity: Array[F64], concentration: Array[F64], psi: Array[F64], dt: F64) -> Result[Array[F64], String] {
+  let n = m.vertices().len()
+  let cells = m.cells()
+  if n != concentration.len() || n != psi.len() || diffusivity.len() != cells.len() || !dt.is_finite() || dt <= 0.0 {
+    return Err("invalid transport input")
+  }
+  let mut factor: Array[F64] = []
+  for i in 0..<n {
+    let delta = psi[0] - psi[i]
+    if !(delta.abs() <= 40.0 && concentration[i] >= 0.0 && concentration[i].is_finite()) {
+      return Err("invalid concentration or excessive potential difference")
+    }
+    factor = factor.push(delta.exp())
+  }
+  let mut coeff: Array[F64] = []
+  let mut mass = Array.filled(n, 0.0)
+  for t in 0..<cells.len() {
+    let e = cells[t]
+    let mut sum = 0.0
+    for i in e.nodes {
+      mass[i] = mass[i] + e.measure / e.nodes.len().to_f64()
+      sum += factor[i]
+    }
+    coeff = coeff.push(dt * diffusivity[t] * sum / e.nodes.len().to_f64())
+  }
+  let a = fem.assemble(m, coeff, Array.filled(cells.len(), 0.0))?.stiffness
+  let mut data = a.values
+  let mut b = Array.filled(n, 0.0)
+  for i in 0..<n {
+    b[i] = mass[i] * concentration[i]
+    for p in a.offsets[i]..<a.offsets[i+1] {
+      if a.columns[p] == i { data[p] = data[p] + mass[i] * factor[i] }
+    }
+  }
+  let system = fem.System { stiffness: sp.csr(n, n, a.offsets, a.columns, data)?, load: b }
+  let mut c = system.solve([])?.values
+  for i in 0..<n {
+    c[i] = c[i] * factor[i]
+    if c[i] < 0.0 || !c[i].is_finite() { return Err("unphysical concentration; refine mesh or reduce step") }
+  }
+  Ok(c)
+}

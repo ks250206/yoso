@@ -1,0 +1,32 @@
+/// Calibration on a single measured loading branch. Pressure Pa, relative
+/// density dimensionless, effective conductivity S/m. No extrapolation.
+pub struct Sample { pub pressure: F64, pub density: F64, pub conductivity: F64 }
+pub struct Pellet { pub density: F64, pub conductivity: F64, pub thickness: F64 }
+
+/// Uniform die, constant area and mass. Use a separate curve for unloading.
+pub fn compact(samples: Array[Sample], pressure: F64, mass: F64, area: F64, true_density: F64) -> Result[Pellet, String] {
+  if samples.len() < 2 || !pressure.is_finite() || !(mass > 0.0 && area > 0.0 && true_density > 0.0) {
+    return Err("invalid pellet input")
+  }
+  let mut idx = 0
+  for i in 0..<samples.len() {
+    let s = samples[i]
+    if !(s.pressure >= 0.0 && s.pressure.is_finite() && s.density > 0.0 && s.density <= 1.0 && s.conductivity > 0.0 && s.conductivity.is_finite()) {
+      return Err("invalid calibration sample")
+    }
+    if i > 0 {
+      let prev = samples[i-1]
+      if s.pressure <= prev.pressure || s.density < prev.density { return Err("expected increasing loading branch") }
+      if pressure >= prev.pressure && pressure <= s.pressure { idx = i }
+    }
+  }
+  if idx == 0 { return Err("pressure outside measured range") }
+  let a = samples[idx-1]
+  let b = samples[idx]
+  let t = (pressure-a.pressure) / (b.pressure-a.pressure)
+  let rho = (1.0-t)*a.density + t*b.density
+  let k = (1.0-t)*a.conductivity + t*b.conductivity
+  let h = mass / (area * true_density * rho)
+  if !(h > 0.0 && h.is_finite()) { return Err("invalid pellet thickness") }
+  Ok(Pellet { density: rho, conductivity: k, thickness: h })
+}

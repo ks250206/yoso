@@ -1,0 +1,97 @@
+import yoso as y
+import std.geometry as g
+
+// SI, unit depth. One Li layer above five electrolyte layers.
+// Only the centre of the top surface carries pressure and potential.
+async fn main() -> Result[Unit, String] effects { Async, Console } {
+  let args = await Cli.args()?
+  let refine = args.get(0).unwrap_or("1").to_int().ok_or("expected refinement factor")?
+  if refine < 1 || refine > 16 { return Err("refinement factor must be 1..16") }
+  let nx = 12 * refine
+  let ny = 6 * refine
+  let width = 0.002
+  let height = 0.001
+  let pressure = args.get(1).unwrap_or("1000000").to_f64().ok_or("expected pressure in Pa")?
+  let voltage = args.get(2).unwrap_or("0.01").to_f64().ok_or("expected voltage in V")?
+  if !pressure.is_finite() || pressure <= 0.0 || !voltage.is_finite() || voltage == 0.0 { return Err("expected positive pressure and nonzero voltage") }
+  let m = y.rectangle(width,height,nx,ny)?
+  let n = m.vertices().len()
+  let mut load = Array.filled(2*n,0.0)
+  let mut fixed = [y.fix(0,0.0)]
+  let mut electrodes: Array[y.Fixed] = []
+  let mut sink: Array[y.Fixed] = []
+  for i in 0..=nx {
+    fixed = fixed.push(y.fix(2*i+1,0.0))
+    electrodes = electrodes.push(y.fix(i,0.0))
+    sink = sink.push(y.fix(i,0.0))
+    if i >= nx/4 && i <= 3*nx/4 {
+      let top = ny*(nx+1)+i
+      electrodes = electrodes.push(y.fix(top,voltage))
+      let weight = if i == nx/4 || i == 3*nx/4 { 0.5 } else { 1.0 }
+      load[2*top+1] = -pressure * weight * width / nx.to_f64()
+    }
+  }
+  let mut materials: Array[y.Material] = []
+  let mut sigma: Array[F64] = []
+  let mut thermal: Array[F64] = []
+  let mut diffusion: Array[F64] = []
+  for e in m.cells() {
+    let li = e.nodes[0] >= (ny-refine)*(nx+1)
+    let mat = if li {
+      y.Material { young: 4.9e9, poisson: 0.36, free_strain: 0.0 }
+    } else {
+      y.Material { young: 30.0e9, poisson: 0.25, free_strain: 0.0 }
+    }
+    materials = materials.push(mat)
+    // Effective scalar coefficients for an illustrative continuous medium.
+    sigma = sigma.push(if li { 1.0 } else { 0.1 })
+    thermal = thermal.push(if li { 85.0 } else { 1.0 })
+    diffusion = diffusion.push(if li { 1e-11 } else { 1e-12 })
+  }
+  let solid = y.elasticity(m,materials,load,fixed)?
+  let hydro = y.mean_stress(m,solid.stress)?
+  let electric = y.conduction(m,sigma,Array.filled(sigma.len(),0.0),electrodes)?
+  let heat = y.conduction(m,thermal,electric.dissipation,sink)?
+  let mut temperature: Array[F64] = []
+  let mut psi: Array[F64] = []
+  for i in 0..<n {
+    temperature = temperature.push(298.15 + heat.values[i])
+    psi = psi.push((96485.33212 * electric.values[i] - 1.3e-5 * hydro[i]) / (8.314462618 * 298.15))
+  }
+  let c = y.drift_step(m,diffusion,Array.filled(n,1000.0),psi,3600.0)?
+  let mut mises: Array[F64] = []
+  let mut yy: Array[F64] = []
+  let mut power = 0.0
+  let mut current = 0.0
+  let mut support = 0.0
+  let mut cooling = 0.0
+  let mut balance = 0.0
+  let cells = m.cells()
+  for t in 0..<cells.len() {
+    mises = mises.push(solid.stress[t].mises)
+    yy = yy.push(solid.stress[t].yy)
+    power += cells[t].measure * electric.dissipation[t]
+    for i in cells[t].nodes { balance += cells[t].measure * (c[i]-1000.0) / 3.0 }
+  }
+  for i in 0..=nx {
+    support += solid.reactions[2*i+1]
+    cooling -= heat.reactions[i]
+    current -= electric.reactions[i]
+  }
+  assert (support / (pressure * width * 0.5) - 1.0).abs() < 1e-6
+  assert (cooling / power - 1.0).abs() < 1e-6
+  assert (power / (voltage * current) - 1.0).abs() < 1e-6
+  assert balance.abs() < 1e-9
+  let vtk = y.vtk(m, [
+    y.Scalar { name: "V", data: electric.values },
+    y.Scalar { name: "T_K", data: temperature },
+    y.Scalar { name: "c_mol_m3", data: c },
+    y.Scalar { name: "mean_Pa", data: hydro }
+  ], [y.Vector { name: "u_m", data: solid.displacement }], [
+    y.Scalar { name: "mises_Pa", data: mises },
+    y.Scalar { name: "yy_Pa", data: yy },
+    y.Scalar { name: "Q_W_m3", data: electric.dissipation }
+  ], [y.Vector { name: "J_A_m2", data: electric.flux },y.Vector { name: "q_W_m2", data: heat.flux }])?
+  println(vtk)
+  Ok(())
+}

@@ -1,0 +1,159 @@
+import std.linalg as la
+import fem
+import std.geometry as g
+import std.sparse as sp
+
+/// Isotropic linear elasticity. Free strain is the stress-free expansion per axis.
+pub struct Material { pub young: F64, pub poisson: F64, pub free_strain: F64 }
+
+pub struct Stress {
+  pub xx: F64, pub yy: F64, pub zz: F64,
+  pub xy: F64, pub yz: F64, pub xz: F64,
+  pub mean: F64, pub mises: F64,
+}
+
+pub struct Solid {
+  pub displacement: Array[g.Vec3],
+  pub stress: Array[Stress],
+  pub reactions: Array[F64],
+  pub iterations: Int,
+}
+
+fn recover(du: Array[F64], lambda: F64, mu: F64, expansion: F64) -> Result[Stress, String] {
+  let p = lambda * (du[0] + du[4] + du[8] - 3.0 * expansion)
+  let xx = p + 2.0 * mu * (du[0] - expansion)
+  let yy = p + 2.0 * mu * (du[4] - expansion)
+  let zz = p + 2.0 * mu * (du[8] - expansion)
+  let xy = mu * (du[1] + du[3])
+  let yz = mu * (du[5] + du[7])
+  let xz = mu * (du[2] + du[6])
+  let mean = (xx + yy + zz) / 3.0
+  let vm = (0.5 * ((xx-yy)*(xx-yy) + (yy-zz)*(yy-zz) + (zz-xx)*(zz-xx)) + 3.0 * (xy*xy + yz*yz + xz*xz)).sqrt()
+  if !vm.is_finite() || !mean.is_finite() { return Err("invalid stress") }
+  Ok(Stress { xx: xx, yy: yy, zz: zz, xy: xy, yz: yz, xz: xz, mean: mean, mises: vm })
+}
+
+/// Each disconnected body must suppress every rigid translation and rotation.
+fn supports(m: fem.Mesh, fixed: Array[fem.Fixed]) -> Result[Unit, String] {
+  let d = m.dimension()
+  let points = m.vertices()
+  let mut parent: Array[Int] = []
+  for i in 0..<points.len() { parent = parent.push(i) }
+  for e in m.cells() {
+    let mut root = e.nodes[0]
+    while parent[root] != root { root = parent[root] }
+    for i in e.nodes {
+      let mut j = i
+      while parent[j] != j { j = parent[j] }
+      if j < root {
+        parent[root] = j
+        root = j
+      } else { parent[j] = root }
+    }
+  }
+  for i in 0..<points.len() {
+    let j = parent[i]
+    parent[i] = parent[j]
+  }
+  for bc in fixed {
+    if bc.dof < 0 || bc.dof >= d * points.len() { return Err("invalid displacement constraint") }
+  }
+  let modes = d * (d+1) / 2
+  for i in 0..<points.len() {
+    if parent[i] != i { continue }
+    let mut rows: Array[Array[F64]] = []
+    for bc in fixed {
+      let j = bc.dof / d
+      if parent[j] != i { continue }
+      let p = points[j].sub(points[i])
+      let a = bc.dof % d
+      if d == 2 {
+        rows = rows.push(if a == 0 { [1.0,0.0,-p.y] } else { [0.0,1.0,p.x] })
+      } else if a == 0 {
+        rows = rows.push([1.0,0.0,0.0,0.0,p.z,-p.y])
+      } else if a == 1 {
+        rows = rows.push([0.0,1.0,0.0,-p.z,0.0,p.x])
+      } else {
+        rows = rows.push([0.0,0.0,1.0,p.y,-p.x,0.0])
+      }
+    }
+    if rows.len() < modes || la.rank(la.from_rows(rows)?)? < modes {
+      return Err("unrestrained rigid body motion")
+    }
+  }
+  Ok(())
+}
+
+/// Plane strain (unit thickness) or 3D. Components interleaved by vertex.
+pub fn elasticity(m: fem.Mesh, materials: Array[Material], forces: Array[F64], fixed: Array[fem.Fixed]) -> Result[Solid, String] {
+  let d = m.dimension()
+  let n = d * m.vertices().len()
+  let cells = m.cells()
+  if materials.len() != cells.len() || forces.len() != n { return Err("invalid solid data length") }
+  supports(m, fixed)?
+  let mut rows: Array[Int] = []
+  let mut cols: Array[Int] = []
+  let mut k: Array[F64] = []
+  let mut b = forces
+  let mut lambdas: Array[F64] = []
+  let mut mus: Array[F64] = []
+  for t in 0..<cells.len() {
+    let e = cells[t]
+    let mat = materials[t]
+    let nu = mat.poisson
+    if !(nu > -1.0 && nu < 0.5 && mat.young > 0.0 && mat.young.is_finite() && mat.free_strain.is_finite()) {
+      return Err("invalid elastic material")
+    }
+    let mu = mat.young / (2.0 * (1.0 + nu))
+    let lambda = 2.0 * mu * nu / (1.0 - 2.0 * nu)
+    lambdas = lambdas.push(lambda)
+    mus = mus.push(mu)
+    for i in 0..=d {
+      let gi = e.gradients[i].to_array()
+      for a in 0..<d {
+        let row = d * e.nodes[i] + a
+        b[row] = b[row] + e.measure * (3.0 * lambda + 2.0 * mu) * mat.free_strain * gi[a]
+        for j in 0..=d {
+          let gj = e.gradients[j].to_array()
+          let dot = e.gradients[i].dot(e.gradients[j])
+          for h in 0..<d {
+            let col = d * e.nodes[j] + h
+            if col < row { continue }
+            // epsilon(test) : C : epsilon(trial)
+            let v = lambda * gi[a] * gj[h] + mu * (gi[h] * gj[a] + (if a == h { dot } else { 0.0 }))
+            rows = rows.push(row)
+            cols = cols.push(col)
+            k = k.push(e.measure * v)
+            if row != col {
+              rows = rows.push(col)
+              cols = cols.push(row)
+              k = k.push(e.measure * v)
+            }
+          }
+        }
+      }
+    }
+  }
+  let system = fem.System { stiffness: sp.coo(n, n, rows, cols, k)?, load: b }
+  let sol = system.solve(fixed)?
+  let u = sol.values
+  let mut displacement: Array[g.Vec3] = []
+  for i in 0..<m.vertices().len() {
+    displacement = displacement.push(g.vec3(u[d*i], u[d*i+1], if d == 3 { u[d*i+2] } else { 0.0 }))
+  }
+  let mut stress: Array[Stress] = []
+  for t in 0..<cells.len() {
+    let e = cells[t]
+    let mut du = Array.filled(9, 0.0)
+    for i in 1..=d {
+      let grad = e.gradients[i].to_array()
+      for a in 0..<d {
+        for h in 0..<d {
+          du[3*a+h] = du[3*a+h] + (u[d*e.nodes[i]+a] - u[d*e.nodes[0]+a]) * grad[h]
+        }
+      }
+    }
+    stress = stress.push(recover(du, lambdas[t], mus[t], materials[t].free_strain)?)
+  }
+  Ok(Solid { displacement: displacement, stress: stress, reactions: sol.reactions, iterations: sol.iterations })
+}

@@ -1,0 +1,109 @@
+import fem
+import std.geometry as g
+
+pub struct TaggedMesh { pub domain: fem.Mesh, pub regions: Array[Int] }
+
+fn words(line: String) -> Array[String] {
+  line.replace("\t"," ").split(" ").iter().filter(fn(s: String) { !s.is_empty() }).collect()
+}
+
+/// Gmsh MSH 2.2 ASCII. Select linear volume or surface cells; preserve physical IDs.
+pub fn gmsh(text: String, dim: Int) -> Result[TaggedMesh, String] {
+  let lines = text.replace("\r","").split("\n")
+  if (dim != 2 && dim != 3) || lines.len() < 9 || lines[0].trim() != "$MeshFormat" || lines[1].trim() != "2.2 0 8" || lines[2].trim() != "$EndMeshFormat" {
+    return Err("expected Gmsh 2.2 ASCII")
+  }
+  let mut pos = 3
+  while pos < lines.len() && lines[pos].trim() != "$Nodes" { pos += 1 }
+  if pos + 1 >= lines.len() { return Err("missing Nodes") }
+  let count = lines[pos+1].trim().to_int().ok_or("invalid node count")?
+  pos += 2
+  if count <= 0 || count >= lines.len() - pos { return Err("truncated Nodes") }
+  let mut points: Array[g.Vec3] = []
+  let mut ids: Map[Int, Int] = Map.new()
+  for i in 0..<count {
+    let w = words(lines[pos+i])
+    if w.len() != 4 { return Err("invalid node") }
+    let id = w[0].to_int().ok_or("invalid node id")?
+    if id <= 0 || ids.get(id).is_some() { return Err("invalid or duplicate id") }
+    ids = ids.insert(id,i)
+    points = points.push(g.vec3(w[1].to_f64().ok_or("invalid x")?,w[2].to_f64().ok_or("invalid y")?,w[3].to_f64().ok_or("invalid z")?))
+  }
+  pos += count
+  if lines[pos].trim() != "$EndNodes" { return Err("missing EndNodes") }
+  while pos < lines.len() && lines[pos].trim() != "$Elements" { pos += 1 }
+  if pos + 1 >= lines.len() { return Err("missing Elements") }
+  let total = lines[pos+1].trim().to_int().ok_or("invalid element count")?
+  pos += 2
+  if total <= 0 || total >= lines.len() - pos { return Err("truncated Elements") }
+  let mut cells: Array[Array[Int]] = []
+  let mut tags: Array[Int] = []
+  for t in 0..<total {
+    let w = words(lines[pos+t])
+    if w.len() < 3 { return Err("invalid element") }
+    let kind = w[1].to_int().ok_or("invalid element type")?
+    if kind == 15 || kind == 1 || (dim == 3 && kind == 2) { continue }
+    if kind != (if dim == 2 { 2 } else { 4 }) { return Err("unsupported Gmsh element") }
+    let nt = w[2].to_int().ok_or("invalid tag count")?
+    if nt < 0 || nt != w.len() - 4 - dim { return Err("invalid connectivity") }
+    let tag = if nt == 0 { 0 } else { w[3].to_int().ok_or("invalid physical id")? }
+    tags = tags.push(tag)
+    let mut cell: Array[Int] = []
+    for j in (3+nt)..<w.len() {
+      let id = w[j].to_int().ok_or("invalid index")?
+      cell = cell.push(ids.get(id).ok_or("unknown node")?)
+    }
+    cells = cells.push(cell)
+  }
+  if lines[pos+total].trim() != "$EndElements" { return Err("missing EndElements") }
+  Ok(TaggedMesh { domain: fem.mesh(points,cells)?, regions: tags })
+}
+
+pub struct Scalar { pub name: String, pub data: Array[F64] }
+pub struct Vector { pub name: String, pub data: Array[g.Vec3] }
+
+fn xyz(p: g.Vec3) -> String { p.x.to_string() + " " + p.y.to_string() + " " + p.z.to_string() + "\n" }
+
+fn fields(n: Int, scalars: Array[Scalar], vectors: Array[Vector]) -> Result[String, String] {
+  let mut lines: Array[String] = []
+  for s in scalars {
+    if words(s.name).len() != 1 || s.name.contains("\n") || s.name.contains("\r") || s.data.len() != n { return Err("invalid scalar field") }
+    lines = lines.push("SCALARS " + s.name + " double 1\nLOOKUP_TABLE default\n")
+    for v in s.data {
+      if !v.is_finite() { return Err("non-finite scalar") }
+      lines = lines.push(v.to_string() + "\n")
+    }
+  }
+  for s in vectors {
+    if words(s.name).len() != 1 || s.name.contains("\n") || s.name.contains("\r") || s.data.len() != n { return Err("invalid vector field") }
+    lines = lines.push("VECTORS " + s.name + " double\n")
+    for v in s.data {
+      if !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite() { return Err("non-finite vector") }
+      lines = lines.push(xyz(v))
+    }
+  }
+  Ok(lines.join(""))
+}
+
+pub fn vtk(m: fem.Mesh, nodes: Array[Scalar], displacements: Array[Vector], elements: Array[Scalar], fluxes: Array[Vector]) -> Result[String, String] {
+  let n = m.vertices().len()
+  let count = m.cells().len()
+  let d = m.dimension()
+  let mut lines = ["# vtk DataFile Version 3.0\nyoso\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS " + n.to_string() + " double\n"]
+  for p in m.vertices() { lines = lines.push(xyz(p)) }
+  lines = lines.push("CELLS " + count.to_string() + " " + (count*(d+2)).to_string() + "\n")
+  for e in m.cells() {
+    let mut row = (d+1).to_string()
+    for i in e.nodes { row += " " + i.to_string() }
+    lines = lines.push(row + "\n")
+  }
+  lines = lines.push("CELL_TYPES " + count.to_string() + "\n")
+  for _ in 0..<count { lines = lines.push(if d == 2 { "5\n" } else { "10\n" }) }
+  if nodes.len() + displacements.len() > 0 {
+    lines = lines.push("POINT_DATA " + n.to_string() + "\n").push(fields(n,nodes,displacements)?)
+  }
+  if elements.len() + fluxes.len() > 0 {
+    lines = lines.push("CELL_DATA " + count.to_string() + "\n").push(fields(count,elements,fluxes)?)
+  }
+  Ok(lines.join(""))
+}

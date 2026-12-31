@@ -1,0 +1,26 @@
+import std.geometry as g
+import fem
+import std.sparse as sp
+
+@test fn tetrahedron() -> Result[Unit, String] {
+  let m = fem.mesh([g.vec3(0.0,0.0,0.0), g.vec3(1.0,0.0,0.0), g.vec3(0.0,1.0,0.0), g.vec3(0.0,0.0,1.0)], [[0,2,1,3]])?
+  let u = fem.conduction(m,[2.0],[0.0],[fem.fix(0,1.0), fem.fix(1,3.0), fem.fix(2,2.0)])?
+  assert (u.values[3]-1.0).abs() < 1e-10
+  assert (u.flux[0].x+4.0).abs() < 1e-10
+  let a = sp.coo(2,2,[0,1,1],[0,1,1],[1.0,1.0,2.0])?
+  let x = sp.cg(a,[2.0,3.0],1e-10,20,sp.Preconditioner.Jacobi)?
+  assert (x.x[1]-1.0).abs() < 1e-10
+  Ok(())
+}
+
+@test fn sparse_patch() -> Result[Unit, String] {
+  let m = fem.rectangle(2.0,1.0,12,8)?
+  let mut bc: Array[fem.Fixed] = []
+  for i in 0..=8 {
+    bc = bc.push(fem.fix(13*i,0.0)).push(fem.fix(13*i+12,1.0))
+  }
+  let u = fem.conduction(m,Array.filled(192,2.0), Array.filled(192,0.0),bc)?
+  assert u.iterations > 0
+  for q in u.flux { assert (q.x+1.0).abs() < 1e-7 && q.y.abs() < 1e-7 }
+  Ok(())
+}

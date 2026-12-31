@@ -1,0 +1,22 @@
+import fem
+import solid
+
+@test fn compression() -> Result[Unit, String] {
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  let mat = solid.Material { young: 1000.0, poisson: 0.25, free_strain: 0.0 }
+  let u = solid.elasticity(m, [mat,mat], [0.0,0.0,0.0,0.0,0.0,-5.0,0.0,-5.0], [fem.fix(0,0.0), fem.fix(1,0.0), fem.fix(3,0.0)])?
+  assert (u.displacement[3].y+0.009375).abs() < 1e-10
+  for s in u.stress {
+    assert (s.yy+10.0).abs() < 1e-9 && (s.zz+2.5).abs() < 1e-9
+    assert s.xy.abs() < 1e-9 && s.xx.abs() < 1e-9
+  }
+  Ok(())
+}
+
+@test fn free_rotation() -> Result[Unit, String] {
+  let m = fem.rectangle(1.0,1.0,8,8)?
+  let mat = solid.Material { young: 1000.0, poisson: 0.25, free_strain: 0.0 }
+  let bc = [fem.fix(1,0.0),fem.fix(3,0.0),fem.fix(5,0.0)]
+  assert solid.elasticity(m, Array.filled(128,mat),Array.filled(162,0.0),bc).is_err()
+  Ok(())
+}

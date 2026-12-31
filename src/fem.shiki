@@ -1,0 +1,266 @@
+import std.sparse as sp
+import std.geometry as geo
+import std.linalg as la
+
+/// P1 basis gradients in local node order. Measure is area or volume.
+pub struct Element {
+  pub nodes: Array[Int],
+  pub gradients: Array[geo.Vec3],
+  pub measure: F64,
+}
+
+pub struct Mesh {
+  points: Array[geo.Vec3],
+  elements: Array[Element],
+  dim: Int,
+}
+
+impl Mesh {
+  pub fn dimension(self: Self) -> Int { self.dim }
+  pub fn vertices(self: Self) -> Array[geo.Vec3] { self.points }
+  pub fn cells(self: Self) -> Array[Element] { self.elements }
+}
+
+fn finite(p: geo.Vec3) -> Bool {
+  p.x.is_finite() && p.y.is_finite() && p.z.is_finite()
+}
+
+/// Triangles in the xy plane (z=0) or tetrahedra, with zero-based indices.
+pub fn mesh(points: Array[geo.Vec3], cells: Array[Array[Int]]) -> Result[Mesh, String] {
+  if cells.len() == 0 { return Err("empty mesh") }
+  let d = cells[0].len() - 1
+  if d != 2 && d != 3 { return Err("expected triangles or tetrahedra") }
+  for p in points {
+    if !finite(p) || (d == 2 && p.z != 0.0) { return Err("invalid vertex") }
+  }
+  let mut elements: Array[Element] = []
+  let mut used = Array.filled(points.len(), false)
+  for ids in cells {
+    if ids.len() != d + 1 { return Err("mixed element dimensions") }
+    for i in ids {
+      if i < 0 || i >= points.len() { return Err("vertex index out of range") }
+      used[i] = true
+    }
+    let a = points[ids[0]]
+    let u = points[ids[1]].sub(a)
+    let v = points[ids[2]].sub(a)
+    let w = if d == 3 { points[ids[3]].sub(a) } else { geo.vec3(0.0, 0.0, 1.0) }
+    // Reciprocal basis of the signed Jacobian. Only the integration weight is absolute.
+    let det = u.dot(v.cross(w))
+    let size = u.norm().max(v.norm())
+    let scale = if d == 3 { size.max(w.norm()).pow(3.0) } else { size * size }
+    let measure = det.abs() / (if d == 3 { 6.0 } else { 2.0 })
+    if !measure.is_finite() || measure <= 0.0 || det.abs() <= 1e-14 * scale {
+      return Err("degenerate element")
+    }
+    let b = v.cross(w).scale(1.0 / det)
+    let c = w.cross(u).scale(1.0 / det)
+    let mut first = b.add(c).scale(-1.0)
+    let mut gradients = [first, b, c]
+    if d == 3 {
+      let last = u.cross(v).scale(1.0 / det)
+      first = first.sub(last)
+      gradients = [first, b, c, last]
+    }
+    for g in gradients {
+      if !finite(g) { return Err("invalid basis gradient") }
+    }
+    elements = elements.push(Element { nodes: ids, gradients: gradients, measure: measure })
+  }
+  for active in used {
+    if !active { return Err("unused vertex") }
+  }
+  Ok(Mesh { points: points, elements: elements, dim: d })
+}
+
+pub struct Fixed { pub dof: Int, pub value: F64 }
+
+pub fn fix(dof: Int, value: F64) -> Fixed { Fixed { dof: dof, value: value } }
+
+/// CSR stiffness and consistent load, before boundary conditions.
+pub struct System { pub stiffness: sp.CSR, pub load: Array[F64] }
+
+pub struct Solution {
+  pub values: Array[F64],
+  pub reactions: Array[F64],
+  pub iterations: Int,
+}
+
+impl System {
+  /// Symmetric elimination. Reactions use the original, unconstrained system.
+  pub fn solve(self: Self, fixed: Array[Fixed]) -> Result[Solution, String] {
+    let a = self.stiffness
+    let n = self.load.len()
+    if n == 0 || n != a.rows || n != a.cols { return Err("system size mismatch") }
+    let mut b = self.load
+    let mut seen = Array.filled(n, false)
+    let mut prescribed = Array.filled(n, 0.0)
+    for bc in fixed {
+      let i = bc.dof
+      if i < 0 || i >= n || !bc.value.is_finite() { return Err("invalid constraint") }
+      if seen[i] { return Err("duplicate constraint") }
+      seen[i] = true
+      prescribed[i] = bc.value
+    }
+    let mut entries = a.values
+    for i in 0..<n {
+      let mut diagonal = false
+      for p in a.offsets[i]..<a.offsets[i + 1] {
+        let j = a.columns[p]
+        if i == j { diagonal = true }
+        if seen[i] || seen[j] {
+          b[i] = b[i] - entries[p] * prescribed[j]
+          entries[p] = if i == j { 1.0 } else { 0.0 }
+        }
+      }
+      if !diagonal || !b[i].is_finite() { return Err("missing diagonal or invalid load") }
+      if seen[i] { b[i] = prescribed[i] }
+    }
+    let mut x = Array.filled(n, 0.0)
+    let mut iterations = 0
+    if n <= 96 {
+      let mut k = Array.filled(n * n, 0.0)
+      for i in 0..<n {
+        for p in a.offsets[i]..<a.offsets[i+1] {
+          k[i * n + a.columns[p]] = entries[p]
+        }
+      }
+      let l = la.cholesky(la.from_flat(n, n, k)?)?
+      let data = l.to_flat()
+      for i in 0..<n {
+        let pivot = data[i * n + i]
+        if !pivot.is_finite() || pivot * pivot <= 1e-14 * k[i * n + i] {
+          return Err("singular or ill-conditioned system")
+        }
+      }
+      x = la.cholesky_solve(l, b)?
+    } else {
+      // Keep prescribed values out of the residual norm (units may differ).
+      let mut nonzero = false
+      for i in 0..<n {
+        if seen[i] { b[i] = 0.0 }
+        if b[i] != 0.0 { nonzero = true }
+      }
+      if nonzero {
+        let k = sp.csr(n, n, a.offsets, a.columns, entries)?
+        let sol = sp.cg(k, b, 1e-10, 4 * n, sp.Preconditioner.Jacobi)?
+        if !(sol.relative_residual <= 1e-9) { return Err("CG did not converge") }
+        x = sol.x
+        iterations = sol.iterations
+      }
+      for i in 0..<n {
+        if seen[i] { x[i] = prescribed[i] }
+      }
+    }
+    let mut r = sp.mul(a, x)?
+    for i in 0..<n {
+      r[i] = r[i] - self.load[i]
+      if !x[i].is_finite() || !r[i].is_finite() { return Err("non-finite solution") }
+    }
+    Ok(Solution { values: x, reactions: r, iterations: iterations })
+  }
+}
+
+/// Integrate k grad(N_i).grad(N_j) and f N_i exactly for cellwise constants.
+pub fn assemble(m: Mesh, coefficient: Array[F64], source: Array[F64]) -> Result[System, String] {
+  let n = m.points.len()
+  if coefficient.len() != m.elements.len() || source.len() != m.elements.len() {
+    return Err("expected one coefficient and source per cell")
+  }
+  let mut rows: Array[Int] = []
+  let mut cols: Array[Int] = []
+  let mut k: Array[F64] = []
+  let mut b = Array.filled(n, 0.0)
+  for t in 0..<m.elements.len() {
+    let e = m.elements[t]
+    if !coefficient[t].is_finite() || coefficient[t] <= 0.0 || !source[t].is_finite() {
+      return Err("invalid material or source")
+    }
+    let weight = coefficient[t] * e.measure
+    let load = source[t] * e.measure / e.nodes.len().to_f64()
+    for i in 0..<e.nodes.len() {
+      let row = e.nodes[i]
+      b[row] = b[row] + load
+      for j in 0..<e.nodes.len() {
+        rows = rows.push(row)
+        cols = cols.push(e.nodes[j])
+        k = k.push(weight * e.gradients[i].dot(e.gradients[j]))
+      }
+    }
+  }
+  Ok(System { stiffness: sp.coo(n, n, rows, cols, k)?, load: b })
+}
+
+pub struct Field {
+  pub reactions: Array[F64],
+  pub iterations: Int,
+  pub values: Array[F64],
+  pub flux: Array[geo.Vec3],
+  pub dissipation: Array[F64],
+}
+
+/// Solve -div(k grad u) = f. Unspecified boundaries have zero normal flux.
+pub fn conduction(m: Mesh, coefficient: Array[F64], source: Array[F64], fixed: Array[Fixed]) -> Result[Field, String] {
+  let system = assemble(m, coefficient, source)?
+  // Mark all connected components reached from a prescribed potential.
+  let a = system.stiffness
+  let mut reached = Array.filled(a.rows, false)
+  let mut queue: Array[Int] = []
+  for bc in fixed {
+    if bc.dof < 0 || bc.dof >= a.rows { return Err("invalid constraint") }
+    reached[bc.dof] = true
+    queue = queue.push(bc.dof)
+  }
+  let mut head = 0
+  while head < queue.len() {
+    let i = queue[head]
+    head += 1
+    for p in a.offsets[i]..<a.offsets[i+1] {
+      let j = a.columns[p]
+      if !reached[j] {
+        reached[j] = true
+        queue = queue.push(j)
+      }
+    }
+  }
+  if queue.len() < a.rows { return Err("unconstrained component") }
+  let sol = system.solve(fixed)?
+  let values = sol.values
+  let mut flux: Array[geo.Vec3] = []
+  let mut power: Array[F64] = []
+  for t in 0..<m.elements.len() {
+    let e = m.elements[t]
+    let mut grad = geo.vec3(0.0, 0.0, 0.0)
+    for i in 1..<e.nodes.len() {
+      grad = grad.add(e.gradients[i].scale(values[e.nodes[i]] - values[e.nodes[0]]))
+    }
+    let q = grad.scale(-coefficient[t])
+    let density = -q.dot(grad)
+    if !finite(q) || !density.is_finite() { return Err("non-finite flux or dissipation") }
+    flux = flux.push(q)
+    power = power.push(density)
+  }
+  Ok(Field { reactions: sol.reactions, iterations: sol.iterations, values: values, flux: flux, dissipation: power })
+}
+
+/// Structured convenience mesh, with row-major node numbers from the lower left.
+pub fn rectangle(width: F64, height: F64, nx: Int, ny: Int) -> Result[Mesh, String] {
+  if nx < 1 || ny < 1 || !(width > 0.0 && height > 0.0) { return Err("invalid rectangle") }
+  let mut points: Array[geo.Vec3] = []
+  let mut cells: Array[Array[Int]] = []
+  for j in 0..=ny {
+    for i in 0..=nx {
+      points = points.push(geo.vec3(width * i.to_f64() / nx.to_f64(), height * j.to_f64() / ny.to_f64(), 0.0))
+      if i < nx && j < ny {
+        let a = j * (nx + 1) + i
+        let b = a + nx + 1
+        if (i + j) % 2 == 0 {
+          cells = cells.push([a, a+1, b+1]).push([a, b+1, b])
+        } else {
+          cells = cells.push([a, a+1, b]).push([a+1, b+1, b])
+        }
+      }
+    }
+  }
+  mesh(points, cells)
+}
