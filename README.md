@@ -1,14 +1,15 @@
 # yoso（要素）
 
-純 Shiki の汎用有限要素ライブラリ v0.9.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
+純 Shiki の汎用有限要素ライブラリ v1.0.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
 
-[ブラウザで電気・熱解析](https://ks250206.github.io/yoso/bench.html) · [v0.5–0.7 の実践ガイドと Li 電析ビューア](https://ks250206.github.io/yoso/research.html) · [v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
+[v1.0 ガイド](https://ks250206.github.io/yoso/v1.html) · [公開 API 検索](https://ks250206.github.io/yoso/api.html) · [ブラウザで電気・熱解析](https://ks250206.github.io/yoso/bench.html) · [v0.5–0.7 の実践ガイドと Li 電析ビューア](https://ks250206.github.io/yoso/research.html) · [v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
 
 | 例題 | 学べること | 検証量 |
 | --- | --- | --- |
 | [bench](examples/bench/src/main.shiki) | 電極と材料配置の編集 | 電流集中とジュール発熱 |
 | [fracture3d](examples/fracture3d/src/main.shiki) | 四面体の AT2 破壊 | 主ひずみと損傷 |
 | [cycling](examples/cycling/src/main.shiki) | 電析と破壊の双方向連成 | 電荷・Li 収支と損傷 |
+| [restart](examples/restart/src/main.shiki) | 解析の保存と再開 | 連続実行との一致 |
 | [study](examples/study/src/main.shiki) | スイープと有界最小二乗法 | 2 層の伝導率同定 |
 | [nafems](examples/nafems/src/main.shiki) | NAFEMS T4 | 温度とメッシュ収束 |
 | [cap](examples/cap/src/main.shiki) | せん断と圧密の連成 | 降伏面と硬化 |
@@ -67,15 +68,23 @@ fn main() -> Result[Unit, String] effects { Console } {
 }
 ```
 
+## v1.0 の使い方と互換性
+
+- [bench](https://ks250206.github.io/yoso/bench.html) で材料配置と電極幅を編集し、電流密度・温度を確認できます。保存した条件は examples/bench の CLI でも読めます。ローカルで Web 版をビルドするにはリポジトリ直下で `bash scripts/build-panel.sh` を実行します。Shiki の公式 Linux 配布物を使用してください。
+- [cycling](examples/cycling/src/main.shiki) は電析・溶解に伴う固有ひずみと、AT2 損傷に依存する反応面積を反復します。[restart](examples/restart) は同一モデルでの継続計算です。保存対象は CycleState で、他のソルバーの状態や将来の電圧履歴は含みません。
+- 1.x の互換性検査は yoso が再公開する関数・構造体と Mesh、System の公開メソッドが対象です。Shiki v0.14.3 の `shiki doc` から得た [1.0 の宣言](scripts/api-v1.json) と照合します。数値結果の検査は [CSV 回帰テスト](scripts/regression.py) で行います。
+
 ## 実装と検証
 
 | モジュール | 主な API |
 | --- | --- |
 | [bench](examples/bench/src/main.shiki) | 電極と材料配置の編集 | 電流集中とジュール発熱 |
+| [checkpoint](src/checkpoint.shiki) | save_cycle, restore_cycle |
 | [cycling](src/cycling.shiki) | CycleModel, CycleState, inventory, cycle_step |
 | [bench](src/bench.shiki) | read_panel, write_panel, solve_panel |
 | [fracture3d](examples/fracture3d/src/main.shiki) | 四面体の AT2 破壊 | 主ひずみと損傷 |
 | [cycling](examples/cycling/src/main.shiki) | 電析と破壊の双方向連成 | 電荷・Li 収支と損傷 |
+| [restart](examples/restart/src/main.shiki) | 解析の保存と再開 | 連続実行との一致 |
 | [study](src/study.shiki) / [weak](src/weak.shiki) | integrate_time, sweep_grid, identify, weak_form, error_norms, convergence_rate |
 | [cap](src/cap.shiki) / [sliding](src/sliding.shiki) | cam_clay, slide |
 | [electrolyte](src/electrolyte.shiki) | pnp_step, activity_rate |

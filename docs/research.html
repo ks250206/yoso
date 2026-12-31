@@ -27,7 +27,7 @@
 <small>1 マスが 1 節点です。左下を原点とし、初期の突起先端 (4, 3) µm の値を表示します。電位は各ステップの反応前に解いた値です。<a href="research/plating.csv">17 時点の CSV</a> · <a href="https://github.com/ks250206/yoso/blob/main/examples/plating/src/main.shiki">計算コード</a></small>
 </div>
 <p>先端の金属相分率は 0.500 → 0.662 → 0.554 と変化します。金属とイオンを合わせた Li 量の相対誤差は全時点で 4 × 10<sup>−15</sup> 未満でした。これは保存則の検査です。成長速度や短絡時間の精度は実験で検証していません。</p>
-<aside>この例は既存の突起が成長・溶解する過程を扱います。物性は仮定値で、損傷分布は初期載荷後に固定します。樹枝の自発核生成、電析圧で進む破壊、短絡の判定は含みません。</aside>
+<aside>この例は既存の突起が成長・溶解する過程を扱います。物性は仮定値で、損傷分布は初期載荷後に固定します。樹枝の自発核生成、電析圧で進む破壊、短絡の判定は含みません。<a href="v1.html#cycle">電析と損傷を双方向に連成する例</a>もあります。</aside>
 <h2 id="run">8 つの例を再現する</h2>
 <p><a href="https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3">Shiki v0.14.3</a> を PATH に置きます。例題はリポジトリ内の yoso を参照します。標準出力は CSV です。</p>
 <pre>git clone https://github.com/ks250206/yoso
@@ -87,6 +87,6 @@ let sys = y.weak_form(m,1,a,l)?</pre>
 <p>正電流を溶解とし、Faraday 則でイオン濃度と金属相を逆向きに更新してから、閉じた領域でイオンを拡散させます。相分率が [0,1] を外れる場合やイオンが枯渇する場合は時間刻みを減らしてください。電解質は有効伝導率と拡散係数で表し、この例では多成分 PNP と同時には解いていません。</p>
 <h3>3 相の体積分率を追う</h3>
 <p><code>grain_step</code> は各粒の分率 f を 2f−1 に写して Allen–Cahn 方程式を解き、各節点で非負かつ合計 1 となるように射影します。<code>grains</code> では中央の粒の面積率が 12 ステップで 14.58 % から 9.57 % まで減少します。相ごとの体積は保存しません。粒ごとに異なる界面エネルギーや結晶方位は未対応です。</p>
-<footer><a href="./">全 24 例へ</a>　·　<a href="advanced.html#eis">EIS 順解析と Zairyo 連携</a>　·　<a href="https://github.com/ks250206/yoso">GitHub</a></footer>
+<footer><a href="./">全 28 例へ</a>　·　<a href="advanced.html#eis">EIS 順解析と Zairyo 連携</a>　·　<a href="https://github.com/ks250206/yoso">GitHub</a></footer>
 </main>
 </html>

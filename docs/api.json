@@ -1,0 +1,1082 @@
+[
+  {
+    "name": "ACField",
+    "source": "frequency",
+    "signature": "pub struct ACField { pub voltage: Phasor, pub current_re: F64, pub current_im: F64 }",
+    "description": ""
+  },
+  {
+    "name": "Alloy",
+    "source": "rheology",
+    "signature": "pub struct Alloy { pub elastic: solid.Material, pub yield_stress: F64, pub hardening: F64, pub reference: F64, pub rate: F64, pub exponent: F64, }",
+    "description": "J2 yield with linear isotropic hardening and Norton creep.\nrate is the equivalent creep rate at reference stress, in 1/s."
+  },
+  {
+    "name": "Basis",
+    "source": "weak",
+    "signature": "pub struct Basis { pub value: F64, pub grad: g.Vec3, pub component: Int }",
+    "description": ""
+  },
+  {
+    "name": "Bond",
+    "source": "sliding",
+    "signature": "pub struct Bond { pub damage: F64, pub shear: F64 }",
+    "description": ""
+  },
+  {
+    "name": "Brittle",
+    "source": "crack",
+    "signature": "pub struct Brittle { pub materials: Array[solid.Material], pub gc: F64, pub length: F64, pub residual: F64, }",
+    "description": ""
+  },
+  {
+    "name": "Bulk",
+    "source": "finite",
+    "signature": "pub struct Bulk { pub shear: F64, pub bulk: F64, pub density0: F64, pub cap: F64, pub hardening: F64, }",
+    "description": "Compressible isochoric neo-Hookean solid. density0 = 0 disables cap flow."
+  },
+  {
+    "name": "CamClay",
+    "source": "cap",
+    "signature": "pub struct CamClay { pub bulk: F64, pub shear: F64, pub slope: F64, pub hardening: F64 }",
+    "description": "Modified Cam Clay, constant elastic moduli; compression-positive p.\nhardening is d log(pc) / d plastic volumetric compression."
+  },
+  {
+    "name": "CapState",
+    "source": "cap",
+    "signature": "pub struct CapState { pub pressure: F64, pub q: F64, pub pc: F64, pub plastic: F64 }",
+    "description": ""
+  },
+  {
+    "name": "CellProblem",
+    "source": "coupling",
+    "signature": "pub struct CellProblem { pub domain: fem.Mesh, pub materials: Array[Conductor], pub electrodes: Array[el.Electrode], pub voltage: Array[fem.Fixed], pub cooling: Array[p.Exchange], pub temperature: Array[fem.Fixed], }",
+    "description": ""
+  },
+  {
+    "name": "ChemoMechanical",
+    "source": "swelling",
+    "signature": "pub struct ChemoMechanical { pub mechanics: mech.Mechanics, pub concentration: Array[F64], pub feedback: nl.Coupled, }",
+    "description": ""
+  },
+  {
+    "name": "Conductivity",
+    "source": "diffusion",
+    "signature": "pub struct Conductivity { pub xx: F64, pub yy: F64, pub zz: F64, pub xy: F64, pub xz: F64, pub yz: F64, }",
+    "description": "Symmetric tensor in global coordinates. In 2D set xz = yz = 0."
+  },
+  {
+    "name": "Conductor",
+    "source": "coupling",
+    "signature": "pub struct Conductor { pub sigma: F64, pub reference: F64, pub activation: F64, pub thermal: F64, }",
+    "description": "Bulk conductivity at reference temperature, activation energy J/mol, thermal conductivity W/(m K)."
+  },
+  {
+    "name": "Contact",
+    "source": "joint",
+    "signature": "pub struct Contact { pub pressure: F64, pub shear: g.Vec3, pub slip: g.Vec3, pub sliding: Bool, }",
+    "description": ""
+  },
+  {
+    "name": "Coupled",
+    "source": "nonlinear",
+    "signature": "pub struct Coupled { pub values: Array[F64], pub iterations: Int, pub mismatch: F64, }",
+    "description": ""
+  },
+  {
+    "name": "CrackResult",
+    "source": "crack",
+    "signature": "pub struct CrackResult { pub state: CrackState, pub body: solid.Solid, pub feedback: nl.Coupled }",
+    "description": ""
+  },
+  {
+    "name": "CrackState",
+    "source": "crack",
+    "signature": "pub struct CrackState { pub damage: Array[F64], pub history: Array[F64] }",
+    "description": ""
+  },
+  {
+    "name": "CycleModel",
+    "source": "cycling",
+    "signature": "pub struct CycleModel { pub cell: plating.Plating, pub body: crack.Brittle, pub reference: Array[F64], pub expansion: F64, pub gain: F64, pub load: Array[F64], pub supports: Array[fem.Fixed], }",
+    "description": "Eigenstrain per unit metal fraction and reaction area gain per unit damage.\nreference is the stress-free nodal metal fraction, kept fixed across cycles."
+  },
+  {
+    "name": "CycleResult",
+    "source": "cycling",
+    "signature": "pub struct CycleResult { pub state: CycleState, pub reaction: plating.PlatingResult, pub mechanics: crack.CrackResult, pub feedback: nl.Coupled, pub inventory: F64, pub balance: F64, }",
+    "description": ""
+  },
+  {
+    "name": "CycleState",
+    "source": "cycling",
+    "signature": "pub struct CycleState { pub deposit: plating.Deposit, pub fracture: crack.CrackState, pub time: F64, pub charge: F64, }",
+    "description": ""
+  },
+  {
+    "name": "Deformed",
+    "source": "finite",
+    "signature": "pub struct Deformed { pub state: LargeState, pub volumes: Array[Volume], pub contacts: Array[joint.Contact], pub equilibrium: nl.Root, pub cauchy: Array[Array[F64]], }",
+    "description": ""
+  },
+  {
+    "name": "Deposit",
+    "source": "plating",
+    "signature": "pub struct Deposit { pub metal: Array[F64], pub ions: Array[F64], pub potential: Array[F64] }",
+    "description": ""
+  },
+  {
+    "name": "Device",
+    "source": "device",
+    "signature": "pub struct Device { pub load: mech.LoadStep, pub conductors: Array[cp.Conductor], pub electrodes: Array[el.Electrode], pub cooling: Array[p.Exchange], pub sink: Array[fem.Fixed], pub diffusivity: Array[F64], pub omega: F64, pub reference_c: F64, pub charge: F64, pub expansion: F64, pub reference_t: F64, }",
+    "description": "Quasi-static electrical, thermal and mechanical solves at one transport step.\nThe electrode current is carried by one species with charge number z."
+  },
+  {
+    "name": "DeviceResult",
+    "source": "device",
+    "signature": "pub struct DeviceResult { pub state: DeviceState, pub electric: el.Electric, pub heat: fem.Field, pub mechanics: mech.Mechanics, pub feedback: nl.Coupled, }",
+    "description": ""
+  },
+  {
+    "name": "DeviceState",
+    "source": "device",
+    "signature": "pub struct DeviceState { pub body: mech.MechanicalState, pub concentration: Array[F64], pub temperature: Array[F64], pub potential: Array[F64], }",
+    "description": ""
+  },
+  {
+    "name": "Dielectric",
+    "source": "frequency",
+    "signature": "pub struct Dielectric { pub sigma: F64, pub permittivity: F64 }",
+    "description": ""
+  },
+  {
+    "name": "Electric",
+    "source": "electrode",
+    "signature": "pub struct Electric { pub field: fem.Field, pub currents: Array[F64], pub interface_heat: Array[F64], pub residual: F64, pub backtracks: Int, }",
+    "description": ""
+  },
+  {
+    "name": "Electrode",
+    "source": "electrode",
+    "signature": "pub struct Electrode { pub faces: Array[boundary.Facet], pub metal: F64, pub equilibrium: F64, pub law: Kinetics, }",
+    "description": ""
+  },
+  {
+    "name": "Electrolyte",
+    "source": "electrolyte",
+    "signature": "pub struct Electrolyte { pub permittivity: Array[F64], pub background: Array[F64], pub voltage: Array[fem.Fixed], pub temperature: F64, pub sites: F64, pub ions: Array[Ion], }",
+    "description": ""
+  },
+  {
+    "name": "Electrothermal",
+    "source": "coupling",
+    "signature": "pub struct Electrothermal { pub electric: el.Electric, pub heat: fem.Field, pub feedback: nl.Coupled, }",
+    "description": ""
+  },
+  {
+    "name": "Element",
+    "source": "fem",
+    "signature": "pub struct Element { pub nodes: Array[Int], pub gradients: Array[geo.Vec3], pub measure: F64, }",
+    "description": "P1 basis gradients in local node order. Measure is area or volume."
+  },
+  {
+    "name": "ErrorNorms",
+    "source": "weak",
+    "signature": "pub struct ErrorNorms { pub l2: F64, pub h1_semi: F64, pub node_max: F64 }",
+    "description": ""
+  },
+  {
+    "name": "Exchange",
+    "source": "diffusion",
+    "signature": "pub struct Exchange { pub faces: Array[boundary.Facet], pub input: F64, pub h: F64, pub ambient: F64, }",
+    "description": "Positive input enters the domain. Robin transfer removes h*(u-ambient)."
+  },
+  {
+    "name": "Facet",
+    "source": "boundary",
+    "signature": "pub struct Facet { pub nodes: Array[Int], pub normal: g.Vec3, pub measure: F64, pub owner: Int, pub tag: Int, }",
+    "description": "Exterior edge (2D) or triangle (3D); normal points away from the owner."
+  },
+  {
+    "name": "Field",
+    "source": "fem",
+    "signature": "pub struct Field { pub reactions: Array[F64], pub iterations: Int, pub values: Array[F64], pub flux: Array[geo.Vec3], pub dissipation: Array[F64], }",
+    "description": ""
+  },
+  {
+    "name": "FitResult",
+    "source": "study",
+    "signature": "pub struct FitResult { pub parameters: Array[F64], pub residuals: Array[F64], pub cost: F64, pub iterations: Int, }",
+    "description": ""
+  },
+  {
+    "name": "Fixed",
+    "source": "fem",
+    "signature": "pub struct Fixed { pub dof: Int, pub value: F64 }",
+    "description": ""
+  },
+  {
+    "name": "FrequencyResponse",
+    "source": "frequency",
+    "signature": "pub struct FrequencyResponse { pub frequency_hz: Array[F64], pub real: Array[F64], pub imag: Array[F64] }",
+    "description": ""
+  },
+  {
+    "name": "Grains",
+    "source": "grains",
+    "signature": "pub struct Grains { pub fractions: Array[Array[F64]], pub volumes: Array[F64] }",
+    "description": ""
+  },
+  {
+    "name": "History",
+    "source": "rheology",
+    "signature": "pub struct History { pub plastic: Array[F64], pub creep: Array[F64], pub equivalent_plastic: F64, pub equivalent_creep: F64, }",
+    "description": "Mandel components [xx, yy, zz, sqrt(2) xy, sqrt(2) yz, sqrt(2) xz]."
+  },
+  {
+    "name": "InterfaceLaw",
+    "source": "sliding",
+    "signature": "pub struct InterfaceLaw { pub kn: F64, pub kt: F64, pub friction: F64, pub onset: F64, pub separation: F64, }",
+    "description": "Oriented open chain. Outward normal points left along the chain."
+  },
+  {
+    "name": "Ion",
+    "source": "electrolyte",
+    "signature": "pub struct Ion { pub charge: F64, pub diffusion: Array[F64], pub log_gamma: Array[F64], pub rates: Array[F64], }",
+    "description": "SI units. log_gamma is an external nodal ln(activity coefficient).\nrates are integrated nodal sources in mol/s, per unit depth in 2D."
+  },
+  {
+    "name": "IonResult",
+    "source": "electrolyte",
+    "signature": "pub struct IonResult { pub potential: Array[F64], pub concentration: Array[Array[F64]], pub iterations: Int, pub mismatch: F64, }",
+    "description": ""
+  },
+  {
+    "name": "Iterative",
+    "source": "iterative",
+    "signature": "pub struct Iterative { pub solution: fem.Solution, pub relative_residual: F64, pub used_ic0: Bool, }",
+    "description": ""
+  },
+  {
+    "name": "Kinetics",
+    "source": "electrode",
+    "signature": "pub struct Kinetics { pub exchange: F64, pub alpha: F64, pub electrons: Int, pub activation: F64, pub reference: F64, }",
+    "description": "Exchange current density in A/m² at reference K, activation in J/mol."
+  },
+  {
+    "name": "Lagrange",
+    "source": "highorder",
+    "signature": "pub struct Lagrange { pub order: Int, pub points: Array[g.Vec3], pub connectivity: Array[Array[Int]], pub system: fem.System, }",
+    "description": ""
+  },
+  {
+    "name": "LargeState",
+    "source": "finite",
+    "signature": "pub struct LargeState { pub u: Array[F64], pub compaction: Array[F64], pub slip: Array[g.Vec3] }",
+    "description": ""
+  },
+  {
+    "name": "LargeStep",
+    "source": "finite",
+    "signature": "pub struct LargeStep { pub mesh: fem.Mesh, pub materials: Array[Bulk], pub forces: Array[F64], pub fixed: Array[fem.Fixed], pub pairs: Array[joint.Pair], }",
+    "description": ""
+  },
+  {
+    "name": "LoadStep",
+    "source": "mechanics",
+    "signature": "pub struct LoadStep { pub domain: fem.Mesh, pub materials: Array[r.Alloy], pub forces: Array[F64], pub fixed: Array[fem.Fixed], pub stops: Array[Stop], pub dt: F64, }",
+    "description": ""
+  },
+  {
+    "name": "LocalForm",
+    "source": "forms",
+    "signature": "pub struct LocalForm { pub dofs: Array[Int], pub matrix: Array[F64], pub load: Array[F64], }",
+    "description": "Local matrix in row-major order. Global DOF numbering is user-defined."
+  },
+  {
+    "name": "Location",
+    "source": "weak",
+    "signature": "pub struct Location { pub point: g.Vec3, pub cell: Int }",
+    "description": ""
+  },
+  {
+    "name": "Material",
+    "source": "solid",
+    "signature": "pub struct Material { pub young: F64, pub poisson: F64, pub free_strain: F64 }",
+    "description": "Isotropic linear elasticity. Free strain is the stress-free expansion per axis."
+  },
+  {
+    "name": "MechanicalState",
+    "source": "mechanics",
+    "signature": "pub struct MechanicalState { pub u: Array[F64], pub history: Array[r.History], }",
+    "description": ""
+  },
+  {
+    "name": "Mechanics",
+    "source": "mechanics",
+    "signature": "pub struct Mechanics { pub state: MechanicalState, pub solid: solid.Solid, pub contact_forces: Array[F64], pub penetration: F64, pub residual: F64, }",
+    "description": ""
+  },
+  {
+    "name": "Medium",
+    "source": "diffusion",
+    "signature": "pub struct Medium { pub k: Conductivity, pub capacity: F64, pub reaction: F64, pub source: F64, }",
+    "description": "capacity * du/dt - div(k grad u) + reaction * u = source"
+  },
+  {
+    "name": "Mesh",
+    "source": "fem",
+    "signature": "pub struct Mesh { /* private fields */ }",
+    "description": ""
+  },
+  {
+    "name": "Mesh.cells",
+    "source": "fem",
+    "signature": "pub fn cells(self: Self) -> Array[Element]",
+    "description": ""
+  },
+  {
+    "name": "Mesh.dimension",
+    "source": "fem",
+    "signature": "pub fn dimension(self: Self) -> Int",
+    "description": ""
+  },
+  {
+    "name": "Mesh.vertices",
+    "source": "fem",
+    "signature": "pub fn vertices(self: Self) -> Array[geo.Vec3]",
+    "description": ""
+  },
+  {
+    "name": "Model",
+    "source": "exchange",
+    "signature": "pub struct Model { pub domain: fem.Mesh, pub regions: Array[Int], pub faces: Array[boundary.Facet], }",
+    "description": ""
+  },
+  {
+    "name": "Pair",
+    "source": "joint",
+    "signature": "pub struct Pair { pub a: Int, pub b: Int, pub normal: g.Vec3, pub gap: F64, pub area: F64, pub kn: F64, pub kt: F64, pub friction: F64, }",
+    "description": "Matching contact nodes with a fixed normal pointing from a towards b.\ngap is the initial signed clearance. area is the tributary reference area."
+  },
+  {
+    "name": "Panel",
+    "source": "bench",
+    "signature": "pub struct Panel { pub nx: Int, pub ny: Int, pub width: F64, pub height: F64, pub left: Int, pub right: Int, pub voltage: F64, pub base: F64, pub sigma: Array[F64], pub thermal: Array[F64], pub labels: Array[Int], }",
+    "description": "Rectangular two-material sample in SI. labels are row major, bottom row first.\nleft and right are inclusive column indices on the upper electrode."
+  },
+  {
+    "name": "PanelResult",
+    "source": "bench",
+    "signature": "pub struct PanelResult { pub domain: fem.Mesh, pub electric: fem.Field, pub heat: fem.Field, pub current: F64, pub power: F64, pub cooling: F64, }",
+    "description": ""
+  },
+  {
+    "name": "Pellet",
+    "source": "compaction",
+    "signature": "pub struct Pellet { pub density: F64, pub conductivity: F64, pub thickness: F64 }",
+    "description": ""
+  },
+  {
+    "name": "Phase",
+    "source": "phase",
+    "signature": "pub struct Phase { pub mobility: F64, pub gradient: F64, pub barrier: F64, pub stabilization: F64, }",
+    "description": ""
+  },
+  {
+    "name": "PhaseResult",
+    "source": "phase",
+    "signature": "pub struct PhaseResult { pub values: Array[F64], pub chemical: Array[F64], pub energy: F64, pub mass: F64, }",
+    "description": ""
+  },
+  {
+    "name": "Phasor",
+    "source": "frequency",
+    "signature": "pub struct Phasor { pub re: Array[F64], pub im: Array[F64] }",
+    "description": ""
+  },
+  {
+    "name": "Plating",
+    "source": "plating",
+    "signature": "pub struct Plating { pub law: electrode.Kinetics, pub temperature: F64, pub reference: F64, pub volume: F64, pub width: F64, pub gradient: F64, pub barrier: F64, pub enhancement: Array[F64], pub conductivity: Array[F64], pub diffusion: Array[F64], pub fixed: Array[fem.Fixed], }",
+    "description": "Diffuse interface with equipotential metal. SI units. barrier in J/m³,\ngradient in J/m, width in m, volume in m³/mol, conductivity in S/m.\nenhancement is a nodal multiplier of the reactive area (e.g. along a crack)."
+  },
+  {
+    "name": "PlatingResult",
+    "source": "plating",
+    "signature": "pub struct PlatingResult { pub state: Deposit, pub charge: F64, pub current: Array[F64], pub iterations: Int }",
+    "description": ""
+  },
+  {
+    "name": "Port",
+    "source": "frequency",
+    "signature": "pub struct Port { pub faces: Array[boundary.Facet], pub conductance: F64, pub capacitance: F64 }",
+    "description": ""
+  },
+  {
+    "name": "Quadratic",
+    "source": "adapt",
+    "signature": "pub struct Quadratic { pub points: Array[g.Vec3], pub connectivity: Array[Array[Int]], pub system: fem.System, }",
+    "description": "Straight-sided six-node triangles or ten-node tetrahedra, scalar Poisson."
+  },
+  {
+    "name": "QuadraturePoint",
+    "source": "forms",
+    "signature": "pub struct QuadraturePoint { pub point: g.Vec3, pub basis: Array[F64], pub weight: F64, }",
+    "description": ""
+  },
+  {
+    "name": "Rate",
+    "source": "electrode",
+    "signature": "pub struct Rate { pub current: F64, pub slope: F64, pub heat: F64 }",
+    "description": ""
+  },
+  {
+    "name": "Refinement",
+    "source": "adapt",
+    "signature": "pub struct Refinement { pub mesh: fem.Mesh, pub parent: Array[Int], pub values: Array[F64], }",
+    "description": ""
+  },
+  {
+    "name": "Response",
+    "source": "rheology",
+    "signature": "pub struct Response { pub stress: solid.Stress, pub history: History, pub mandel: Array[F64], pub tangent: Array[F64], }",
+    "description": ""
+  },
+  {
+    "name": "Root",
+    "source": "nonlinear",
+    "signature": "pub struct Root { pub values: Array[F64], pub reactions: Array[F64], pub iterations: Int, pub residual: F64, pub backtracks: Int, }",
+    "description": ""
+  },
+  {
+    "name": "Sample",
+    "source": "compaction",
+    "signature": "pub struct Sample { pub pressure: F64, pub density: F64, pub conductivity: F64 }",
+    "description": "Calibration on a single measured loading branch. Pressure Pa, relative\ndensity dimensionless, effective conductivity S/m. No extrapolation."
+  },
+  {
+    "name": "SampleResult",
+    "source": "study",
+    "signature": "pub struct SampleResult { pub inputs: Array[F64], pub outputs: Array[F64] }",
+    "description": ""
+  },
+  {
+    "name": "Scalar",
+    "source": "exchange",
+    "signature": "pub struct Scalar { pub name: String, pub data: Array[F64] }",
+    "description": ""
+  },
+  {
+    "name": "SlidingResult",
+    "source": "sliding",
+    "signature": "pub struct SlidingResult { pub edge: Int, pub fraction: F64, pub gap: F64, pub bond: Bond, pub force: g.Vec3, pub reactions: Array[g.Vec3], }",
+    "description": ""
+  },
+  {
+    "name": "Solid",
+    "source": "solid",
+    "signature": "pub struct Solid { pub displacement: Array[g.Vec3], pub stress: Array[Stress], pub reactions: Array[F64], pub iterations: Int, }",
+    "description": ""
+  },
+  {
+    "name": "Solution",
+    "source": "fem",
+    "signature": "pub struct Solution { pub values: Array[F64], pub reactions: Array[F64], pub iterations: Int, }",
+    "description": ""
+  },
+  {
+    "name": "Stop",
+    "source": "mechanics",
+    "signature": "pub struct Stop { pub faces: Array[boundary.Facet], pub normal: g.Vec3, pub offset: F64, pub penalty: F64, }",
+    "description": "Allowed side: normal dot (X+u) <= offset. Unit normal, stiffness in Pa/m."
+  },
+  {
+    "name": "Stress",
+    "source": "solid",
+    "signature": "pub struct Stress { pub xx: F64, pub yy: F64, pub zz: F64, pub xy: F64, pub yz: F64, pub xz: F64, pub mean: F64, pub mises: F64, }",
+    "description": ""
+  },
+  {
+    "name": "Swelling",
+    "source": "swelling",
+    "signature": "pub struct Swelling { pub load: mech.LoadStep, pub diffusivity: Array[F64], pub potential: Array[F64], pub omega: F64, pub reference_c: F64, pub charge: F64, pub temperature: F64, }",
+    "description": "Isothermal dilute species, prescribed electric potential and blocking boundaries.\nomega in m³/mol; isotropic chemical strain = omega*(c-c_ref)/3."
+  },
+  {
+    "name": "System",
+    "source": "fem",
+    "signature": "pub struct System { pub stiffness: sp.CSR, pub load: Array[F64] }",
+    "description": "CSR stiffness and consistent load, before boundary conditions."
+  },
+  {
+    "name": "System.solve",
+    "source": "fem",
+    "signature": "pub fn solve(self: Self, fixed: Array[Fixed]) -> Result[Solution, String]",
+    "description": "Symmetric elimination. Reactions use the original, unconstrained system."
+  },
+  {
+    "name": "TaggedMesh",
+    "source": "exchange",
+    "signature": "pub struct TaggedMesh { pub domain: fem.Mesh, pub regions: Array[Int] }",
+    "description": ""
+  },
+  {
+    "name": "TimeControl",
+    "source": "study",
+    "signature": "pub struct TimeControl { pub initial: F64, pub minimum: F64, pub maximum: F64, pub absolute: F64, pub relative: F64, pub attempts: Int, }",
+    "description": ""
+  },
+  {
+    "name": "Tolerance",
+    "source": "nonlinear",
+    "signature": "pub struct Tolerance { pub absolute: F64, pub relative: F64, pub limit: Int }",
+    "description": ""
+  },
+  {
+    "name": "Trajectory",
+    "source": "study",
+    "signature": "pub struct Trajectory { pub times: Array[F64], pub states: Array[Array[F64]], pub rejected: Int, }",
+    "description": ""
+  },
+  {
+    "name": "Vector",
+    "source": "exchange",
+    "signature": "pub struct Vector { pub name: String, pub data: Array[g.Vec3] }",
+    "description": ""
+  },
+  {
+    "name": "Volume",
+    "source": "finite",
+    "signature": "pub struct Volume { pub jacobian: F64, pub compaction: F64, pub density: F64, pub pressure: F64, pub tangent: F64, }",
+    "description": ""
+  },
+  {
+    "name": "ac_field",
+    "source": "frequency",
+    "signature": "pub fn ac_field(m: fem.Mesh, media: Array[Dielectric], positive: Port, negative: Port, hz: F64, depth: F64) -> Result[ACField,String]",
+    "description": "Unit phasor applied to the positive metal, negative metal grounded.\nElectrode admittance g + i*w*Cdl per area, vertex quadrature."
+  },
+  {
+    "name": "activity_rate",
+    "source": "electrolyte",
+    "signature": "pub fn activity_rate(a: electrode.Kinetics, eta: F64, temperature: F64, activity: F64) -> Result[electrode.Rate,String]",
+    "description": "activity is dimensionless relative to the reference at which eta and j0 are defined.\nReaction Ox + n e -> Red with unit activity of Red."
+  },
+  {
+    "name": "adapt_mesh",
+    "source": "adapt",
+    "signature": "pub fn adapt_mesh(m: fem.Mesh, values: Array[F64], fraction: F64) -> Result[Refinement,String]",
+    "description": ""
+  },
+  {
+    "name": "advance",
+    "source": "diffusion",
+    "signature": "pub fn advance(m: fem.Mesh, media: Array[Medium], sides: Array[Exchange], fixed: Array[fem.Fixed], old: Array[F64], dt: F64) -> Result[fem.Field,String]",
+    "description": "Backward Euler with consistent mass. Supply coefficients and loads at t+dt."
+  },
+  {
+    "name": "allen_cahn",
+    "source": "phase",
+    "signature": "pub fn allen_cahn(m: fem.Mesh, model: Phase, old: Array[F64], dt: F64) -> Result[PhaseResult,String]",
+    "description": ""
+  },
+  {
+    "name": "arrhenius",
+    "source": "electrode",
+    "signature": "pub fn arrhenius(base: F64, activation: F64, reference: F64, temperature: F64) -> Result[F64,String]",
+    "description": ""
+  },
+  {
+    "name": "assemble",
+    "source": "fem",
+    "signature": "pub fn assemble(m: Mesh, coefficient: Array[F64], source: Array[F64]) -> Result[System, String]",
+    "description": "Integrate k grad(N_i).grad(N_j) and f N_i exactly for cellwise constants."
+  },
+  {
+    "name": "assemble_diffusion",
+    "source": "diffusion",
+    "signature": "pub fn assemble_diffusion(m: fem.Mesh, media: Array[Medium], sides: Array[Exchange]) -> Result[fem.System,String]",
+    "description": "Steady weak form, before prescribed values. Call steady for nullspace checks."
+  },
+  {
+    "name": "assemble_forms",
+    "source": "forms",
+    "signature": "pub fn assemble_forms(ndof: Int, parts: Array[LocalForm]) -> Result[fem.System,String]",
+    "description": "Scatter-add element, boundary and point contributions to a global system.\nLocal matrices may be singular. System.solve expects SPD after constraints."
+  },
+  {
+    "name": "axis_pressure",
+    "source": "axis",
+    "signature": "pub fn axis_pressure(m: fem.Mesh, sides: Array[boundary.Facet], pressure: F64) -> Result[Array[F64],String]",
+    "description": ""
+  },
+  {
+    "name": "axis_solid",
+    "source": "axis",
+    "signature": "pub fn axis_solid(m: fem.Mesh, materials: Array[solid.Material], force: Array[F64], fixed: Array[fem.Fixed]) -> Result[solid.Solid,String]",
+    "description": ""
+  },
+  {
+    "name": "axis_system",
+    "source": "axis",
+    "signature": "pub fn axis_system(m: fem.Mesh, k: Array[F64], f: Array[F64]) -> Result[fem.System,String]",
+    "description": "Rotated r-z section: x = radius, y = axial coordinate."
+  },
+  {
+    "name": "butler_volmer",
+    "source": "electrode",
+    "signature": "pub fn butler_volmer(law: Kinetics, eta: F64, temperature: F64) -> Result[Rate,String]",
+    "description": "Positive current enters the electrolyte. eta = metal - solution - equilibrium."
+  },
+  {
+    "name": "cahn_hilliard",
+    "source": "phase",
+    "signature": "pub fn cahn_hilliard(m: fem.Mesh, model: Phase, old: Array[F64], dt: F64) -> Result[PhaseResult,String]",
+    "description": ""
+  },
+  {
+    "name": "cam_clay",
+    "source": "cap",
+    "signature": "pub fn cam_clay(a: CamClay, old: CapState, dv: F64, ds: F64) -> Result[CapState,String]",
+    "description": "Proportional triaxial path: dv is compression, ds is work-conjugate to q."
+  },
+  {
+    "name": "chain_solve",
+    "source": "iterative",
+    "signature": "pub fn chain_solve(diag: Array[F64], off: Array[F64], rhs: Array[F64]) -> Result[Array[F64],String]",
+    "description": "O(n) LDL^T for a symmetric positive definite tridiagonal system, with no\nstd.sparse CSR dimension restriction. off[i] connects i and i+1."
+  },
+  {
+    "name": "compact",
+    "source": "compaction",
+    "signature": "pub fn compact(samples: Array[Sample], pressure: F64, mass: F64, area: F64, true_density: F64) -> Result[Pellet, String]",
+    "description": "Uniform die, constant area and mass. Use a separate curve for unloading."
+  },
+  {
+    "name": "conduction",
+    "source": "fem",
+    "signature": "pub fn conduction(m: Mesh, coefficient: Array[F64], source: Array[F64], fixed: Array[Fixed]) -> Result[Field, String]",
+    "description": "Solve -div(k grad u) = f. Unspecified boundaries have zero normal flux."
+  },
+  {
+    "name": "contact_resistance",
+    "source": "joint",
+    "signature": "pub fn contact_resistance(base: fem.System, pairs: Array[Pair], states: Array[Contact], area_resistance: F64, reference: F64, exponent: F64) -> Result[fem.System,String]",
+    "description": "Add pressure-dependent conductances A/R_area * (p/p_ref)^exponent.\nOpen pairs carry no current. Each disconnected component must be anchored."
+  },
+  {
+    "name": "convection",
+    "source": "diffusion",
+    "signature": "pub fn convection(faces: Array[boundary.Facet], h: F64, ambient: F64) -> Exchange",
+    "description": ""
+  },
+  {
+    "name": "convergence_rate",
+    "source": "weak",
+    "signature": "pub fn convergence_rate(coarse: F64, fine: F64, ratio: F64) -> Result[F64,String]",
+    "description": ""
+  },
+  {
+    "name": "coulomb",
+    "source": "joint",
+    "signature": "pub fn coulomb(pair: Pair, relative: g.Vec3, old_slip: g.Vec3) -> Result[Contact,String]",
+    "description": "Coulomb return mapping. Slip is the committed tangential reference offset."
+  },
+  {
+    "name": "couple",
+    "source": "nonlinear",
+    "signature": "pub fn couple(initial: Array[F64], relaxation: F64, tol: Tolerance, sweep: fn(Array[F64]) -> Result[Array[F64],String]) -> Result[Coupled,String]",
+    "description": "A sweep solves all subproblems once and returns the updated feedback field.\nTest the unrelaxed defect. Returned values are the input of the final sweep."
+  },
+  {
+    "name": "crack_step",
+    "source": "crack",
+    "signature": "pub fn crack_step(m: fem.Mesh, a: Brittle, old: CrackState, load: Array[F64], fixed: Array[fem.Fixed], relaxation: F64, tol: nl.Tolerance) -> Result[CrackResult,String]",
+    "description": "Staggered hybrid AT2 for plane strain or 3D solids. Spectral tensile driving, isotropic elastic degradation."
+  },
+  {
+    "name": "cuboid",
+    "source": "fem",
+    "signature": "pub fn cuboid(width: F64, height: F64, depth: F64, nx: Int, ny: Int, nz: Int) -> Result[Mesh, String]",
+    "description": "Six conforming tetrahedra per brick along its low-to-high body diagonal."
+  },
+  {
+    "name": "cycle_step",
+    "source": "cycling",
+    "signature": "pub fn cycle_step(m: fem.Mesh, a: CycleModel, old: CycleState, bias: F64, dt: F64, relaxation: F64, etol: nl.Tolerance, mtol: nl.Tolerance, outer: nl.Tolerance) -> Result[CycleResult,String]",
+    "description": "Iterate the diffuse reaction area and swelling-driven fracture to convergence.\nThe returned charge is cumulative, positive on dissolution."
+  },
+  {
+    "name": "device_step",
+    "source": "device",
+    "signature": "pub fn device_step(model: Device, old: DeviceState, relaxation: F64, etol: nl.Tolerance, ftol: nl.Tolerance, outer: nl.Tolerance) -> Result[DeviceResult,String]",
+    "description": "Iterate two scaled feedback fields. All trials restart at the same committed time."
+  },
+  {
+    "name": "drift_step",
+    "source": "transport",
+    "signature": "pub fn drift_step(m: fem.Mesh, diffusivity: Array[F64], concentration: Array[F64], psi: Array[F64], dt: F64) -> Result[Array[F64], String]",
+    "description": "Backward Euler for J = -D (grad c + c grad psi), blocking boundaries.\npsi = (z F V - Omega sigma_mean)/(R T). Solve for w = c exp(psi)."
+  },
+  {
+    "name": "elasticity",
+    "source": "solid",
+    "signature": "pub fn elasticity(m: fem.Mesh, materials: Array[Material], forces: Array[F64], fixed: Array[fem.Fixed]) -> Result[Solid, String]",
+    "description": "Plane strain (unit thickness) or 3D. Components interleaved by vertex."
+  },
+  {
+    "name": "electrode_solve",
+    "source": "electrode",
+    "signature": "pub fn electrode_solve(m: fem.Mesh, conductivity: Array[F64], temp: Array[F64], electrodes: Array[Electrode], fixed: Array[fem.Fixed], initial: Array[F64], tol: nl.Tolerance) -> Result[Electric,String]",
+    "description": ""
+  },
+  {
+    "name": "electrothermal",
+    "source": "coupling",
+    "signature": "pub fn electrothermal(problem: CellProblem, initial_v: Array[F64], initial_t: Array[F64], relaxation: F64, electric_tol: nl.Tolerance, thermal_tol: nl.Tolerance) -> Result[Electrothermal,String]",
+    "description": "Steady electrical/thermal fixed point. Both bulk and interfacial heat\nenter the thermal solve. The full irreversible interface heat is retained."
+  },
+  {
+    "name": "error_norms",
+    "source": "weak",
+    "signature": "pub fn error_norms(m: fem.Mesh, u: Array[F64], exact: fn(g.Vec3) -> F64, grad: fn(g.Vec3) -> g.Vec3) -> Result[ErrorNorms,String]",
+    "description": ""
+  },
+  {
+    "name": "estimate_error",
+    "source": "adapt",
+    "signature": "pub fn estimate_error(m: fem.Mesh, u: Array[F64]) -> Result[Array[F64],String]",
+    "description": "Volume-weighted recovered-gradient indicator. This is not a certified bound."
+  },
+  {
+    "name": "exterior",
+    "source": "boundary",
+    "signature": "pub fn exterior(m: fem.Mesh) -> Result[Array[Facet], String]",
+    "description": ""
+  },
+  {
+    "name": "finite_step",
+    "source": "finite",
+    "signature": "pub fn finite_step(step: LargeStep, old: LargeState, tol: nl.Tolerance) -> Result[Deformed,String]",
+    "description": ""
+  },
+  {
+    "name": "fix",
+    "source": "fem",
+    "signature": "pub fn fix(dof: Int, value: F64) -> Fixed",
+    "description": ""
+  },
+  {
+    "name": "fracture_phase",
+    "source": "phase",
+    "signature": "pub fn fracture_phase(m: fem.Mesh, driving: Array[F64], gc: F64, length: F64) -> Result[Array[F64],String]",
+    "description": "AT2 damage subproblem driven by a user-supplied cell tensile energy history."
+  },
+  {
+    "name": "fracture_seeded",
+    "source": "phase",
+    "signature": "pub fn fracture_seeded(m: fem.Mesh, driving: Array[F64], gc: F64, length: F64, seed: Array[Int]) -> Result[Array[F64],String]",
+    "description": "Hold fully fractured nodes at d=1 when solving the damage equation."
+  },
+  {
+    "name": "general_solve",
+    "source": "iterative",
+    "signature": "pub fn general_solve(sys: fem.System, fixed: Array[fem.Fixed]) -> Result[Array[F64],String]",
+    "description": "Nonsymmetric CSR solve by pivoted dense LU on small systems, otherwise BiCGSTAB."
+  },
+  {
+    "name": "gmsh",
+    "source": "exchange",
+    "signature": "pub fn gmsh(text: String, dim: Int) -> Result[TaggedMesh, String]",
+    "description": "Gmsh MSH 2.2 ASCII. Select linear volume or surface cells; preserve physical IDs."
+  },
+  {
+    "name": "gmsh_model",
+    "source": "exchange",
+    "signature": "pub fn gmsh_model(text: String, dim: Int) -> Result[Model, String]",
+    "description": ""
+  },
+  {
+    "name": "grain_step",
+    "source": "grains",
+    "signature": "pub fn grain_step(m: fem.Mesh, a: phase.Phase, old: Array[Array[F64]], dt: F64) -> Result[Grains,String]",
+    "description": "Split Allen–Cahn for equivalent grains. The symmetric order parameter\nof each well is 2*f-1. Project after each step, without conserving grain volumes."
+  },
+  {
+    "name": "harmonic",
+    "source": "frequency",
+    "signature": "pub fn harmonic(a: sp.CSR, b: sp.CSR, rhs: Phasor, fixed: Array[fem.Fixed]) -> Result[Phasor,String]",
+    "description": "(A+iB)u=f, represented as [A,-B;B,A]. Prescribe real and imaginary\ncomponents using indices i and i+n respectively. Convention exp(+i wt)."
+  },
+  {
+    "name": "hyperelastic",
+    "source": "finite",
+    "signature": "pub fn hyperelastic(young: F64, nu: F64) -> Result[Bulk,String]",
+    "description": ""
+  },
+  {
+    "name": "identify",
+    "source": "study",
+    "signature": "pub fn identify(start: Array[F64], lower: Array[F64], upper: Array[F64], tol: F64, limit: Int, residual: fn(Array[F64]) -> Result[Array[F64],String]) -> Result[FitResult,String]",
+    "description": "Bounded Levenberg-Marquardt in dimensionless coordinates. Supply scaled residuals."
+  },
+  {
+    "name": "impedance",
+    "source": "frequency",
+    "signature": "pub fn impedance(m: fem.Mesh, media: Array[Dielectric], positive: Port, negative: Port, hz: Array[F64], depth: F64) -> Result[FrequencyResponse,String]",
+    "description": ""
+  },
+  {
+    "name": "inflow",
+    "source": "diffusion",
+    "signature": "pub fn inflow(faces: Array[boundary.Facet], input: F64) -> Exchange",
+    "description": ""
+  },
+  {
+    "name": "integral",
+    "source": "forms",
+    "signature": "pub fn integral(m: fem.Mesh, values: Array[F64]) -> Result[F64,String]",
+    "description": "Integrate a nodal P1 scalar exactly."
+  },
+  {
+    "name": "integrate_time",
+    "source": "study",
+    "signature": "pub fn integrate_time(x0: Array[F64], start: F64, end: F64, opt: TimeControl, step: fn(Array[F64],F64,F64) -> Result[Array[F64],String]) -> Result[Trajectory,String]",
+    "description": ""
+  },
+  {
+    "name": "inventory",
+    "source": "cycling",
+    "signature": "pub fn inventory(m: fem.Mesh, s: plating.Deposit, volume: F64) -> Result[F64,String]",
+    "description": "Total mobile plus metallic moles (per metre of depth in 2D)."
+  },
+  {
+    "name": "isotropic",
+    "source": "diffusion",
+    "signature": "pub fn isotropic(k: F64) -> Conductivity",
+    "description": ""
+  },
+  {
+    "name": "lagrange",
+    "source": "highorder",
+    "signature": "pub fn lagrange(m: fem.Mesh, order: Int, k: Array[F64], source: Array[F64]) -> Result[Lagrange,String]",
+    "description": "Scalar Poisson on affine triangles (P2-P4) or tetrahedra (P2)."
+  },
+  {
+    "name": "linearized_port",
+    "source": "frequency",
+    "signature": "pub fn linearized_port(faces: Array[boundary.Facet], law: electrode.Kinetics, eta: F64, temp: F64, cdl: F64) -> Result[Port,String]",
+    "description": "Differential conductance at the prescribed operating overpotential, S/m²."
+  },
+  {
+    "name": "mean_stress",
+    "source": "transport",
+    "signature": "pub fn mean_stress(m: fem.Mesh, stress: Array[solid.Stress]) -> Result[Array[F64], String]",
+    "description": "Volume-weighted projection of hydrostatic stress onto shared nodes."
+  },
+  {
+    "name": "mechanical_step",
+    "source": "mechanics",
+    "signature": "pub fn mechanical_step(step: LoadStep, old: MechanicalState, tol: nl.Tolerance) -> Result[Mechanics,String]",
+    "description": "Total-load step in plane strain or 3D. Only the converged history is returned."
+  },
+  {
+    "name": "mesh",
+    "source": "fem",
+    "signature": "pub fn mesh(points: Array[geo.Vec3], cells: Array[Array[Int]]) -> Result[Mesh, String]",
+    "description": "Triangles in the xy plane (z=0) or tetrahedra, with zero-based indices."
+  },
+  {
+    "name": "newton",
+    "source": "nonlinear",
+    "signature": "pub fn newton(initial: Array[F64], fixed: Array[fem.Fixed], tol: Tolerance, evaluate: fn(Array[F64]) -> Result[fem.System,String]) -> Result[Root,String]",
+    "description": "Callback returns J = dR/dx and load = -R. J must be SPD on free DOFs.\nTrial evaluations must not commit material history."
+  },
+  {
+    "name": "on_plane",
+    "source": "boundary",
+    "signature": "pub fn on_plane(m: fem.Mesh, faces: Array[Facet], axis: Int, value: F64, tol: F64) -> Result[Array[Facet], String]",
+    "description": "All vertices must lie within tolerance of coordinate[axis] = value."
+  },
+  {
+    "name": "p2",
+    "source": "adapt",
+    "signature": "pub fn p2(m: fem.Mesh, k: Array[F64], source: Array[F64]) -> Result[Quadratic,String]",
+    "description": ""
+  },
+  {
+    "name": "plane_stress",
+    "source": "solid",
+    "signature": "pub fn plane_stress(m: fem.Mesh, materials: Array[Material], forces: Array[F64], fixed: Array[fem.Fixed]) -> Result[Solid, String]",
+    "description": "Thin sheet, unit thickness, sigma_zz = 0."
+  },
+  {
+    "name": "plating_step",
+    "source": "plating",
+    "signature": "pub fn plating_step(m: fem.Mesh, a: Plating, old: Deposit, bias: F64, dt: F64, tol: nl.Tolerance) -> Result[PlatingResult,String]",
+    "description": "bias = metal voltage minus standard equilibrium potential.\nExplicit phase update followed by implicit diffusion. Reject overshoots\ninstead of clipping the phase, so Faraday's law holds for accepted steps."
+  },
+  {
+    "name": "pnp_step",
+    "source": "electrolyte",
+    "signature": "pub fn pnp_step(m: fem.Mesh, a: Electrolyte, old: Array[Array[F64]], dt: F64, relaxation: F64, tol: nl.Tolerance) -> Result[IonResult,String]",
+    "description": "Poisson–Nernst–Planck. sites = 0 disables the shared lattice correction."
+  },
+  {
+    "name": "powder_update",
+    "source": "finite",
+    "signature": "pub fn powder_update(mat: Bulk, previous: F64, jacobian: F64) -> Result[Volume,String]",
+    "description": "Plastic logarithmic volume loss. Pressure is Kirchhoff pressure / J."
+  },
+  {
+    "name": "prescribe",
+    "source": "boundary",
+    "signature": "pub fn prescribe(faces: Array[Facet], components: Int, axis: Int, value: F64) -> Result[Array[fem.Fixed], String]",
+    "description": "Scalar: components=1, axis=0. Vector: components=dimension."
+  },
+  {
+    "name": "probe",
+    "source": "forms",
+    "signature": "pub fn probe(m: fem.Mesh, values: Array[F64], point: g.Vec3) -> Result[F64,String]",
+    "description": "Linear interpolation inside the mesh. No extrapolation."
+  },
+  {
+    "name": "quadrature",
+    "source": "forms",
+    "signature": "pub fn quadrature(m: fem.Mesh, cell: Int) -> Result[Array[QuadraturePoint],String]",
+    "description": "Symmetric degree-two quadrature. Weights include area or volume."
+  },
+  {
+    "name": "read_panel",
+    "source": "bench",
+    "signature": "pub fn read_panel(text: String) -> Result[Panel,String]",
+    "description": "Read the versioned single-row model exported by the browser workbench."
+  },
+  {
+    "name": "rectangle",
+    "source": "fem",
+    "signature": "pub fn rectangle(width: F64, height: F64, nx: Int, ny: Int) -> Result[Mesh, String]",
+    "description": "Structured convenience mesh, with row-major node numbers from the lower left."
+  },
+  {
+    "name": "reference_state",
+    "source": "finite",
+    "signature": "pub fn reference_state(step: LargeStep) -> LargeState",
+    "description": ""
+  },
+  {
+    "name": "refine",
+    "source": "adapt",
+    "signature": "pub fn refine(m: fem.Mesh, u: Array[F64], indicators: Array[F64], fraction: F64) -> Result[Refinement,String]",
+    "description": "Mark by fraction of maximum, then bisect each marked longest edge in\nevery incident simplex. Shared edges are processed in global ID order."
+  },
+  {
+    "name": "restore_cycle",
+    "source": "checkpoint",
+    "signature": "pub fn restore_cycle(m: fem.Mesh, a: cycling.CycleModel, text: String) -> Result[cycling.CycleState,String]",
+    "description": "Reject truncated records and changes in mesh, materials, loads or supports."
+  },
+  {
+    "name": "save_cycle",
+    "source": "checkpoint",
+    "signature": "pub fn save_cycle(m: fem.Mesh, a: cycling.CycleModel, s: cycling.CycleState) -> Result[String,String]",
+    "description": "Encode only accepted states. Record the subsequent loading schedule separately."
+  },
+  {
+    "name": "slide",
+    "source": "sliding",
+    "signature": "pub fn slide(law: InterfaceLaw, area: F64, before: Array[g.Vec3], chain: Array[g.Vec3], previous: g.Vec3, point: g.Vec3, old: Bond) -> Result[SlidingResult,String]",
+    "description": "Closest perpendicular projection in the deformed configuration.\nPass the last *committed* coordinates and bond for every trial."
+  },
+  {
+    "name": "solve_panel",
+    "source": "bench",
+    "signature": "pub fn solve_panel(p: Panel) -> Result[PanelResult,String]",
+    "description": "Grounded isothermal bottom, insulated sides, Joule heat from the P1 electric field.\nCurrent, integrated dissipation and heat removal are per metre of depth."
+  },
+  {
+    "name": "sparse_solve",
+    "source": "iterative",
+    "signature": "pub fn sparse_solve(sys: fem.System, fixed: Array[fem.Fixed], tol: F64, limit: Int, fallback: Bool) -> Result[Iterative,String]",
+    "description": "Incomplete Cholesky CG with optional Jacobi fallback. Work stays in CSR."
+  },
+  {
+    "name": "steady",
+    "source": "diffusion",
+    "signature": "pub fn steady(m: fem.Mesh, media: Array[Medium], sides: Array[Exchange], fixed: Array[fem.Fixed]) -> Result[fem.Field,String]",
+    "description": ""
+  },
+  {
+    "name": "steady_loaded",
+    "source": "diffusion",
+    "signature": "pub fn steady_loaded(m: fem.Mesh, media: Array[Medium], sides: Array[Exchange], fixed: Array[fem.Fixed], nodal: Array[F64]) -> Result[fem.Field,String]",
+    "description": "Additional integrated nodal loads, e.g. electrode surface heat in W."
+  },
+  {
+    "name": "surface_load",
+    "source": "boundary",
+    "signature": "pub fn surface_load(m: fem.Mesh, faces: Array[Facet], traction: g.Vec3, pressure: F64) -> Result[Array[F64], String]",
+    "description": "Integrate traction - pressure * n on each selected boundary simplex."
+  },
+  {
+    "name": "sweep_grid",
+    "source": "study",
+    "signature": "pub fn sweep_grid(axes: Array[Array[F64]], evaluate: fn(Array[F64]) -> Result[Array[F64],String]) -> Result[Array[SampleResult],String]",
+    "description": "Cartesian product in axis order; last axis changes fastest."
+  },
+  {
+    "name": "swelling_step",
+    "source": "swelling",
+    "signature": "pub fn swelling_step(problem: Swelling, old: mech.MechanicalState, c0: Array[F64], relaxation: F64, force_tol: nl.Tolerance, concentration_tol: nl.Tolerance) -> Result[ChemoMechanical,String]",
+    "description": ""
+  },
+  {
+    "name": "tagged",
+    "source": "boundary",
+    "signature": "pub fn tagged(faces: Array[Facet], tag: Int) -> Result[Array[Facet], String]",
+    "description": ""
+  },
+  {
+    "name": "tolerance",
+    "source": "nonlinear",
+    "signature": "pub fn tolerance() -> Tolerance",
+    "description": ""
+  },
+  {
+    "name": "unloaded",
+    "source": "mechanics",
+    "signature": "pub fn unloaded(m: fem.Mesh) -> MechanicalState",
+    "description": ""
+  },
+  {
+    "name": "update_material",
+    "source": "rheology",
+    "signature": "pub fn update_material(a: Alloy, old: History, strain: Array[F64], dt: F64) -> Result[Response,String]",
+    "description": "Small-strain implicit material update. Input is total strain, not an increment."
+  },
+  {
+    "name": "virgin",
+    "source": "rheology",
+    "signature": "pub fn virgin() -> History",
+    "description": ""
+  },
+  {
+    "name": "vtk",
+    "source": "exchange",
+    "signature": "pub fn vtk(m: fem.Mesh, nodes: Array[Scalar], displacements: Array[Vector], elements: Array[Scalar], fluxes: Array[Vector]) -> Result[String, String]",
+    "description": ""
+  },
+  {
+    "name": "weak_form",
+    "source": "weak",
+    "signature": "pub fn weak_form(m: fem.Mesh, components: Int, a: fn(Basis,Basis,Location) -> F64, l: fn(Basis,Location) -> F64) -> Result[fem.System,String]",
+    "description": "Integrate a(trial,test,x) and l(test,x) with degree-two quadrature.\nTrial and test are scalar shape functions tagged with their component."
+  },
+  {
+    "name": "write_panel",
+    "source": "bench",
+    "signature": "pub fn write_panel(p: Panel) -> Result[String,String]",
+    "description": ""
+  }
+]

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>電流集中・電析と破壊・計算の再開 | yoso 1.0</title>
+<link rel="stylesheet" href="style.css">
+<script src="cycle.js" defer></script>
+<header><nav><a class="brand" href="./">△ yoso</a><a href="bench.html">解析画面</a><a href="#cycle">電析</a><a href="#restart">再開</a><a href="api.html">API</a></nav></header>
+<main>
+<p class="tag">YOSO 0.8 → 1.0　 /　 SHIKI v0.14.3</p>
+<h1>材料配置から電流集中と損傷を調べる</h1>
+<p>電極幅や低伝導領域の影響はブラウザで比較できます。電析と破壊が互いにどう影響するかを調べるには、Shiki で時間を進め、物質収支と損傷履歴を確認します。</p>
+<div class="start"><a href="bench.html">電気・熱解析を実行 →</a><a href="#cycle">電析の比較結果 ↓</a><a href="api.html">公開 API を検索 →</a></div>
+<h2>v0.8　電極の幅を変えてみる</h2>
+<ol>
+<li><a href="bench.html">解析画面</a>の初期モデルは幅 2 mm、高さ 1 mm の試料です。電極は上辺の第 4 列から第 12 列、電圧は 0.2 V です。256 要素で、電流は約 1.472 A/m、発熱は約 0.294 W/m です。</li>
+<li>電極の左端を 6、右端を 10 に変え「解析を実行」を押します。電流密度の高い場所がどう移動するか見てください。色の範囲は毎回自動で変わります。値を比較するには凡例と図上の読み取り値を使います。</li>
+<li>「材料編集」で中心の低伝導領域を周囲と同じ材料に戻して再計算します。分割数を増やすときは電極の列番号も同じ比率で増やしてください。電極端のピークに加えて、総電流と積分発熱量も比較します。</li>
+</ol>
+<p>条件ファイルは <a href="api.html#read_panel">read_panel</a> でも読み込めます。電位を先に解き、σ|∇V|² を熱源として温度上昇を求めます。電気入力 VI、積分発熱量、底面から出る熱を照合します。例題の CLI とブラウザ版は同じ Shiki のソースから作り、公開前に 15 節点と 153 節点の全節点の電位・温度を比較しています。</p>
+<h2 id="cycle">v0.9　電析と破壊を双方向に連成する</h2>
+<p>6 µm 四方の切欠き付き試料を横に 0.05 % 引き伸ばし、−40 mV で 5 秒電析した後、+40 mV で 3 秒溶解します。反応面積を損傷に応じて変化させる場合と、損傷の影響を無効にした場合を比較します。</p>
+<figure>
+<div class="controls"><label for="quantity">比較する量</label>
+<select id="quantity"><option value="4">先端の金属相分率</option><option value="5">切欠き前方の損傷</option><option value="3">累積電荷 (mC/m)</option></select></div>
+<svg viewBox="0 0 650 318" id="curves" role="img" aria-label="損傷による反応面積変化の有無を比較する時系列"></svg>
+<div class="controls"><b style="color:#00675b">━━　双方向連成</b><b style="color:#ad501d">┄┄　反応面積の補正なし</b></div>
+<p><label for="second">時刻 (秒)　</label><input id="second" type="range" min="1" max="8" value="5" style="width:65%;accent-color:#02685d"></p>
+<output aria-live="polite" id="values">5 秒後の金属相分率は双方向連成で 0.3407、補正なしで 0.3026 です。</output>
+<figcaption>先端は (3, 3) µm、損傷の評価点は (3, 4) µm です。<a href="validation/cycling.csv">数値 CSV</a> · <a href="https://github.com/ks250206/yoso/blob/main/examples/cycling/src/main.shiki">実行コード</a></figcaption>
+</figure>
+<h3>反復する量と固定する量</h3>
+<p><a href="api.html#cycle_step">cycle_step</a> に前ステップの確定状態、バイアス、刻み幅、緩和係数と電気・力学・外側反復の許容値を渡します。各試行は同じ確定状態から始め、収束したときだけ次の状態を採用します。</p>
+<ol>
+<li>節点の損傷を d とし、反応面積を 1 + gain × d 倍します。gain は 0 または 1.5 です。電極反応と電位を解き、Faraday 則で金属相分率 u とイオン濃度を更新します。正の電荷は溶解を表します。</li>
+<li>材料の自由ひずみに 0.1 × (u − 初期分率) の要素平均を加え、変位と不可逆な AT2 損傷を交互に求めます。</li>
+<li>得られた損傷で反応面積を更新し、外側の損傷差が 10⁻⁷ 以下になるまで繰り返します。濃度と金属量の合計 ∫(c + u/Ω) dV の初期値からの相対差は、この例で最大 2.7 × 10⁻¹⁵ でした。</li>
+</ol>
+<aside>反応面積の増加率と析出による固有ひずみは仮定値です。亀裂面を陽に追跡する接触モデルや、デンドライトの自発核生成は含みません。実験への適用には係数の同定、メッシュ・時間刻み・長さ尺度の収束確認が必要です。</aside>
+<h3>四面体で三次元破壊を検証する</h3>
+<p><a href="api.html#crack_step">crack_step</a> は三角形では平面ひずみ、四面体では三次元の対称ひずみテンソルの固有値から引張エネルギーを計算します。圧縮時の剛性も等方的に低下するハイブリッド AT2 です。</p>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/fracture3d/src/main.shiki">fracture3d</a> は一辺 1 の立方体を 48 四面体に分け、E = 100、ν = 0、残留剛性比 0.01、G<sub>c</sub> = 1、長さ尺度 0.25 とした無次元の検証です。正の最大ひずみを ε とすると、一様解は d = 99ε² / (4 + 99ε²) です。ε = 0.1 で d = 0.198397、除荷後も同じ値です。<a href="validation/fracture3d.csv">解析解との比較 CSV</a></p>
+<h2 id="restart">v1.0　解析を途中から再開する</h2>
+<p><a href="https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3">Shiki v0.14.3</a> の CLI を用意してください。次の例は小さな拘束試料で溶解を 1 秒進め、ファイルを介して別プロセスで電析を 1 秒進めます。</p>
+<pre>git clone https://github.com/ks250206/yoso
+cd yoso
+shiki --frontend stage0 test --timeout-ms 180000
+cd examples/restart
+shiki --frontend stage0 run --policy policy.json -- save t1.state
+shiki --frontend stage0 run --policy policy.json -- load t1.state</pre>
+<p>ファイルは <code>examples/restart/states/t1.state</code> に作られます。同梱の policy.json はこのディレクトリでの読み取りと新規作成を許可します。再実行時には新しい名前を指定してください。引数を省略すると、保存・復元をメモリ上で行い、連続実行と全状態の一致を検査します。<a href="validation/restart.csv">再開後の出力</a></p>
+<pre>let text = y.save_cycle(m,model,step.state)?
+let restored = y.restore_cycle(m,model,text)?
+let next = y.cycle_step(m,model,restored,bias,dt,1.0,etol,mtol,outer)?</pre>
+<p>YOSO-CYCLE-1 形式には、時刻、累積電荷、金属相分率、イオン濃度、電位、損傷、引張履歴を記録します。読み込み時には座標、要素の接続順、物性、荷重と境界条件などのモデル情報を照合します。将来の電圧履歴と刻み幅は呼び出し側で管理してください。</p>
+<h3>互換性と再現性</h3>
+<p>v0.7 の公開宣言 168 件を維持し、v1.0 では <a href="api.html">180 件の公開宣言</a>を収録しました。CI で v1.0 の関数・構造体・メソッド宣言を照合します。数値については 28 例を実行し、このガイドと v0.5–0.7 ガイドの 11 個の CSV を相対許容差 10⁻⁷、絶対許容差 10⁻¹⁰ で回帰検査します。</p>
+<footer><a href="./">全例題へ</a>　·　<a href="research.html">一方向連成と多相組織</a>　·　<a href="advanced.html#eis">EIS 順解析と Zairyo</a></footer>
+</main></html>

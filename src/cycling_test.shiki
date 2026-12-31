@@ -1,3 +1,4 @@
+import checkpoint as cp
 import cycling as cy
 import crack
 import electrode
@@ -56,5 +57,24 @@ fn initial() -> cy.CycleState {
   assert r.state.time == 10000.0 && r.state.charge == r.reaction.charge
   assert r.balance.abs() < 1e-10 && (r.inventory-6.0).abs() < 1e-10
   assert s.time == 0.0 && s.fracture.damage[0] == 0.0
+  Ok(())
+}
+
+@test fn checkpoint_preserves_history_and_rejects_other_models() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  let a = fixture(2.0)
+  let t = nl.tolerance()
+  let r = cy.cycle_step(m,a,initial(),0.02,10000.0,1.0,t,t,t)?
+  let text = cp.save_cycle(m,a,r.state)?
+  let copy = cp.restore_cycle(m,a,text.replace("\n","\r\n"))?
+  assert cp.save_cycle(m,a,copy)? == text
+  assert cp.restore_cycle(m,fixture(0.0),text).is_err()
+  assert cp.restore_cycle(fem.rectangle(2.0,1.0,1,1)?,a,text).is_err()
+  assert cp.restore_cycle(m,a,text+"\n1").is_err()
+  assert cp.restore_cycle(m,a,text.replace("YOSO-CYCLE-1","YOSO-CYCLE-2")).is_err()
+  assert cp.restore_cycle(m,a,text.replace("10000,","-10000,")).is_err()
+  let next = cy.cycle_step(m,a,copy,-0.01,500.0,1.0,t,t,t)?
+  let direct = cy.cycle_step(m,a,r.state,-0.01,500.0,1.0,t,t,t)?
+  assert cp.save_cycle(m,a,next.state)? == cp.save_cycle(m,a,direct.state)?
   Ok(())
 }

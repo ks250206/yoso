@@ -1,7 +1,7 @@
 name: Shiki FEM tests
 on:
   push:
-    paths: ['src/**', 'examples/**', 'shiki.toml', '.github/workflows/test.yml']
+    paths: ['scripts/**', 'docs/api.json', 'docs/research/**', 'docs/validation/**', 'src/**', 'examples/**', 'shiki.toml', '.github/workflows/test.yml']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -26,10 +26,17 @@ jobs:
         run: |
           shiki --version
           shiki --frontend stage0 test --timeout-ms 180000
-          for model in aquifer beam cooling membrane pellet polarization press swelling adaptive cylinder device contact eis large phasefield powder nafems study cap sliding electrolyte plating crack grains bench fracture3d cycling; do
-            (cd "examples/$model" && shiki --frontend stage0 run > "$RUNNER_TEMP/$model.out")
+          node scripts/api.mjs
+          for example in examples/*/shiki.toml; do
+            dir=$(dirname "$example")
+            model=$(basename "$dir")
+            (cd "$dir" && shiki --frontend stage0 run > "$RUNNER_TEMP/$model.out")
             test -s "$RUNNER_TEMP/$model.out"
           done
+          python3 scripts/regression.py "$RUNNER_TEMP"
+          (cd examples/restart && shiki --frontend stage0 run --policy policy.json -- save ci.state &&
+            shiki --frontend stage0 run --policy policy.json -- load ci.state > "$RUNNER_TEMP/resumed.out")
+          cmp "$RUNNER_TEMP/restart.out" "$RUNNER_TEMP/resumed.out"
           (cd examples/large && shiki --frontend stage0 run -- 320 grid)
           (cd examples/large && shiki --frontend stage0 run -- 1000000)
           (cd examples/device && shiki --frontend stage0 run -- 1e-10)

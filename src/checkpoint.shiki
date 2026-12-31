@@ -1,0 +1,84 @@
+import fem
+import cycling
+import plating
+import crack
+
+// Text records include the complete model identity: mesh order matters for
+// nodal state, cell history, per-cell materials and essential conditions.
+fn numbers(values: Array[F64]) -> String {
+  let mut w: Array[String] = []
+  for v in values { w = w.push(v.to_string()) }
+  w.join(",")
+}
+
+fn constraints(bc: Array[fem.Fixed]) -> String {
+  let mut w: Array[String] = []
+  for b in bc { w = w.push(b.dof.to_string()+":"+b.value.to_string()) }
+  w.join(",")
+}
+
+fn identity(m: fem.Mesh, a: cycling.CycleModel) -> String {
+  let p = a.cell
+  let law = p.law
+  let mut w = ["YOSO-CYCLE-1",m.dimension().to_string(),m.vertices().len().to_string(),m.cells().len().to_string()]
+  for v in m.vertices() { w = w.push(numbers(v.to_array())) }
+  for e in m.cells() {
+    let mut ids: Array[String] = []
+    for i in e.nodes { ids = ids.push(i.to_string()) }
+    w = w.push(ids.join(","))
+  }
+  w = w.push(law.electrons.to_string())
+  w = w.push(numbers([law.exchange,law.alpha,law.activation,law.reference,p.temperature,p.reference,p.volume,
+                       p.width,p.gradient,p.barrier,a.body.gc,a.body.length,a.body.residual,a.expansion,a.gain]))
+  for x in [p.enhancement,p.conductivity,p.diffusion,a.reference,a.load] { w = w.push(numbers(x)) }
+  w = w.push(constraints(p.fixed)).push(constraints(a.supports))
+  for b in a.body.materials { w = w.push(numbers([b.young,b.poisson,b.free_strain])) }
+  w.join("|")
+}
+
+fn check(m: fem.Mesh, s: cycling.CycleState) -> Result[Unit,String] {
+  let n = m.vertices().len()
+  let d = s.deposit
+  let f = s.fracture
+  if d.metal.len() != n || d.ions.len() != n || d.potential.len() != n || f.damage.len() != n ||
+     f.history.len() != m.cells().len() || !(s.time >= 0.0 && s.time.is_finite() && s.charge.is_finite()) {
+    return Err("invalid checkpoint dimensions or totals")
+  }
+  for i in 0..<n {
+    if !(d.metal[i] >= 0.0 && d.metal[i] <= 1.0 && d.ions[i] > 0.0 && d.ions[i].is_finite() &&
+         d.potential[i].is_finite() && f.damage[i] >= 0.0 && f.damage[i] <= 1.0) { return Err("invalid nodal state") }
+  }
+  for h in f.history { if !(h >= 0.0 && h.is_finite()) { return Err("invalid tensile history") } }
+  Ok(())
+}
+
+/// Encode only accepted states. Record the subsequent loading schedule separately.
+pub fn save_cycle(m: fem.Mesh, a: cycling.CycleModel, s: cycling.CycleState) -> Result[String,String] {
+  check(m,s)?
+  let mut rows = [identity(m,a),numbers([s.time,s.charge])]
+  for field in [s.deposit.metal,s.deposit.ions,s.deposit.potential,s.fracture.damage,s.fracture.history] {
+    rows = rows.push(numbers(field))
+  }
+  Ok(rows.join("\n"))
+}
+
+fn parse(row: String, n: Int) -> Result[Array[F64],String] {
+  let w = row.split(",")
+  if w.len() != n { return Err("unexpected checkpoint field length") }
+  let mut values: Array[F64] = []
+  for token in w { values = values.push(token.to_f64().ok_or("invalid checkpoint value")?) }
+  Ok(values)
+}
+
+/// Reject truncated records and changes in mesh, materials, loads or supports.
+pub fn restore_cycle(m: fem.Mesh, a: cycling.CycleModel, text: String) -> Result[cycling.CycleState,String] {
+  let rows = text.trim().replace("\r\n","\n").split("\n")
+  if rows.len() != 7 || rows[0] != identity(m,a) { return Err("different model or checkpoint format") }
+  let t = parse(rows[1],2)?
+  let n = m.vertices().len()
+  let d = plating.Deposit { metal: parse(rows[2],n)?, ions: parse(rows[3],n)?, potential: parse(rows[4],n)? }
+  let f = crack.CrackState { damage: parse(rows[5],n)?, history: parse(rows[6],m.cells().len())? }
+  let s = cycling.CycleState { time: t[0], charge: t[1], deposit: d, fracture: f }
+  check(m,s)?
+  Ok(s)
+}

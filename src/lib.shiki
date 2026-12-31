@@ -31,3 +31,4 @@ pub import grains.{Grains, grain_step}
 pub import plating.{Plating, Deposit, PlatingResult, plating_step}
 pub import bench.{Panel, PanelResult, read_panel, write_panel, solve_panel}
 pub import cycling.{CycleModel, CycleState, CycleResult, inventory, cycle_step}
+pub import checkpoint.{save_cycle, restore_cycle}
