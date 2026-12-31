@@ -7,7 +7,7 @@
 <script src="plot.js" defer></script>
 <header><nav><a class="brand" href="#">△ yoso</a><a href="#examples">例題</a><a href="guide.html">API</a><a href="#pellet">連成</a><a href="https://github.com/ks250206/yoso">GitHub ↗</a></nav></header>
 <main>
-<p class="tag">SHIKI v0.14.3　 /　 YOSO 1.2.0　 /　 実践ガイド</p>
+<p class="tag">SHIKI v0.14.3　 /　 YOSO 1.3.0　 /　 実践ガイド</p>
 <h1>Shiki で始める有限要素解析</h1>
 <p>yoso（要素）は三角形と四面体を使う純 Shiki の FEM ライブラリです。メッシュの準備、境界条件、方程式の組み立て、結果の評価を複数の物理モデルで共有できます。</p>
 <div class="start"><a href="bench.html">電気・熱解析を実行 →</a><a href="v1.html">双方向連成・保存と再開 →</a><a href="api.html">公開 API 検索 →</a><a href="research.html">逆解析・輸送・Li 電析と破壊 →</a><a href="advanced.html">高次 FEM・圧密・交流解析 →</a><a href="guide.html">汎用 API ガイド →</a><a href="nonlinear.html">非線形 FEM・双方向連成 →</a><a href="#pellet">ペレットの解析結果 ↓</a></div>
@@ -17,6 +17,7 @@
 cd yoso/examples/cooling
 shiki --frontend stage0 run</pre>
 <table><thead><tr><th>例題</th><th>モデル</th><th>確認する量</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/reactor/src/main.shiki">reactor</a></td><td>多成分輸送と電析</td><td>電荷と物質収支</td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/interface/src/main.shiki">interface</a></td><td>大滑り接触と混合モード剥離</td><td>接触反力と損傷履歴</td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/tooling/src/main.shiki">tooling</a></td><td>有限変形粉体塑性</td><td>圧縮・除荷と硬化</td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/meshes/src/main.shiki">meshes</a></td><td>電析・損傷の収束調査</td><td>分割数と刻み幅への依存性</td></tr>
@@ -151,6 +152,6 @@ fn solve(text: String) -&gt; Result[y.Field, String] {
 </dl>
 <h3>解法と検証</h3>
 <p>CSR 疎行列を組み立て、既知自由度の行と列を消去します。96 自由度以下は Cholesky 分解、それを超える場合は Jacobi 前処理付き共役勾配法（相対許容誤差 10⁻¹⁰、反復上限は自由度の 4 倍）です。極端な材料比や扁平要素では条件が悪化します。剛体運動や材料値を見直し、節点反力と外力の釣り合いも確認してください。</p>
-<footer><a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト ↗</a>　 ·　 yoso 1.2.0　 ·　 MIT</footer>
+<footer><a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト ↗</a>　 ·　 yoso 1.3.0　 ·　 MIT</footer>
 </main>
 </html>

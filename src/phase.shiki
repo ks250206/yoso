@@ -10,7 +10,7 @@ pub struct PhaseResult {
   pub values: Array[F64], pub chemical: Array[F64], pub energy: F64, pub mass: F64,
 }
 
-fn weights(m: fem.Mesh) -> Array[F64] {
+pub fn weights(m: fem.Mesh) -> Array[F64] {
   let mut w = Array.filled(m.vertices().len(),0.0)
   for e in m.cells() {
     for i in e.nodes { w[i] = w[i]+e.measure/e.nodes.len().to_f64() }

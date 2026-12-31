@@ -27,7 +27,7 @@ pub fn activity_rate(a: electrode.Kinetics, eta: F64, temperature: F64, activity
   electrode.butler_volmer(law,eta-eq,temperature)
 }
 
-fn potential(m: fem.Mesh, k: sp.CSR, a: Electrolyte, x: Array[F64]) -> Result[Array[F64],String] {
+pub fn potential(m: fem.Mesh, k: sp.CSR, a: Electrolyte, x: Array[F64]) -> Result[Array[F64],String] {
   let n = m.vertices().len()
   let mut rho = a.background
   for j in 0..<a.ions.len() {
@@ -43,7 +43,7 @@ fn potential(m: fem.Mesh, k: sp.CSR, a: Electrolyte, x: Array[F64]) -> Result[Ar
 
 // Use the current iterate for space charge and shared site exclusion.
 // Always advance from the same old concentrations within this time step.
-fn sweep(m: fem.Mesh, k: sp.CSR, a: Electrolyte, old: Array[Array[F64]], dt: F64, x: Array[F64]) -> Result[Array[F64],String] {
+pub fn sweep(m: fem.Mesh, k: sp.CSR, a: Electrolyte, old: Array[Array[F64]], dt: F64, x: Array[F64]) -> Result[Array[F64],String] {
   let n = m.vertices().len()
   let phi = potential(m,k,a,x)?
   let mut excess = Array.filled(n,0.0)

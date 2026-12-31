@@ -1,6 +1,6 @@
 # yoso（要素）
 
-純 Shiki の汎用有限要素ライブラリ v1.2.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
+純 Shiki の汎用有限要素ライブラリ v1.3.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
 
 [v1.0 ガイド](https://ks250206.github.io/yoso/v1.html) · [公開 API 検索](https://ks250206.github.io/yoso/api.html) · [ブラウザで電気・熱解析](https://ks250206.github.io/yoso/bench.html) · [v0.5–0.7 の実践ガイドと Li 電析ビューア](https://ks250206.github.io/yoso/research.html) · [v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
 
@@ -10,6 +10,7 @@
 | [meshes](examples/meshes/src/main.shiki) | 電析・損傷の収束調査 | 分割数と刻み幅への依存性 |
 | [tooling](examples/tooling/src/main.shiki) | 有限変形粉体塑性 | 圧縮・除荷と硬化 |
 | [interface](examples/interface/src/main.shiki) | 大滑り接触と混合モード剥離 | 接触反力と損傷履歴 |
+| [reactor](examples/reactor/src/main.shiki) | 多成分輸送と電析 | 電荷と物質収支 |
 | [bench](examples/bench/src/main.shiki) | 電極と材料配置の編集 | 電流集中とジュール発熱 |
 | [fracture3d](examples/fracture3d/src/main.shiki) | 四面体の AT2 破壊 | 主ひずみと損傷 |
 | [cycling](examples/cycling/src/main.shiki) | 電析と破壊の双方向連成 | 電荷・Li 収支と損傷 |
@@ -86,6 +87,7 @@ fn main() -> Result[Unit, String] effects { Console } {
 | [meshes](examples/meshes/src/main.shiki) | 電析・損傷の収束調査 | 分割数と刻み幅への依存性 |
 | [tooling](examples/tooling/src/main.shiki) | 有限変形粉体塑性 | 圧縮・除荷と硬化 |
 | [interface](examples/interface/src/main.shiki) | 大滑り接触と混合モード剥離 | 接触反力と損傷履歴 |
+| [reactor](examples/reactor/src/main.shiki) | 多成分輸送と電析 | 電荷と物質収支 |
 | [bench](examples/bench/src/main.shiki) | 電極と材料配置の編集 | 電流集中とジュール発熱 |
 | [checkpoint](src/checkpoint.shiki) | save_cycle, restore_cycle |
 | [cycling](src/cycling.shiki) | CycleModel, CycleState, inventory, cycle_step |

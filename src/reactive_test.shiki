@@ -1,0 +1,52 @@
+import reactive as re
+import electrode
+import electrolyte as ec
+import fem
+import forms
+import nonlinear as nl
+import diffusion
+
+fn model(sites: Array[F64]) -> re.Reactor {
+  let z = Array.filled(4,0.0)
+  let li = ec.Ion { charge: 1.0, diffusion: [0.1,0.1], log_gamma: z, rates: z }
+  let anion = ec.Ion { charge: -1.0, diffusion: [0.2,0.2], log_gamma: z, rates: z }
+  let law = electrode.Kinetics { exchange: 1.0, alpha: 0.5, electrons: 1, activation: 0.0, reference: 300.0 }
+  let bath = ec.Electrolyte { ions: [li,anion], sites: 0.0, voltage: [fem.fix(0,0.0)], permittivity: [1e8,1e8],
+                            background: z, temperature: 300.0 }
+  re.Reactor { bath: bath, active: 0, omega: [0.02,0.0], law: law, reference: 1.0, volume: 0.1,
+      width: 1.0, gradient: Array.filled(2,diffusion.isotropic(0.01)), barrier: 0.1,
+      nuclei: sites, threshold: 0.01, gain: 2.0 }
+}
+
+@test fn binary_nucleation_threshold_and_balance() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  let z = Array.filled(4,0.0)
+  let c = Array.filled(4,1.0)
+  let a = model([0.0,0.0,1.0,0.0])
+  let u = [1.0,1.0,0.0,0.0]
+  let state = re.SolutionState { metal: u, ions: [c,c] }
+  let t = nl.tolerance()
+  let idle = re.reactive_step(m,a,state,z,z,-0.005,1.0,0.7,t)?
+  assert idle.charge == 0.0
+  let r = re.reactive_step(m,a,state,z,z,-0.03,1.0,0.7,t)?
+  assert r.charge < 0.0 && r.state.metal[2] > 0.0 && r.state.metal[3] == 0.0
+  assert r.defect[0].abs() < 1e-10 && r.defect[1].abs() < 1e-10
+  let change = forms.integral(m,r.state.metal)?-forms.integral(m,u)?
+  assert (change*96485.33212/a.volume+r.charge).abs() < 1e-9
+  let smooth = re.diffuse_seed(m,u,0.5)?
+  assert smooth[2] > 0.0 && smooth[0] < 1.0
+  assert (forms.integral(m,smooth)?-forms.integral(m,u)?).abs() < 1e-10
+  Ok(())
+}
+
+@test fn stress_changes_reaction_and_drift() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  let z = Array.filled(4,0.0)
+  let c = Array.filled(4,1.0)
+  let a = model(z)
+  let state = re.SolutionState { metal: Array.filled(4,0.5), ions: [c,c] }
+  let r = re.reactive_step(m,a,state,[0.0,0.0,10000.0,10000.0],z,0.0,1.0,0.7,nl.tolerance())?
+  assert r.charge < 0.0 && r.state.ions[0][2] > r.state.ions[0][0]
+  assert r.defect[0].abs() < 1e-10 && r.defect[1].abs() < 1e-10
+  Ok(())
+}

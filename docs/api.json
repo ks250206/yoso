@@ -492,6 +492,18 @@
     "description": ""
   },
   {
+    "name": "Reaction",
+    "source": "reactive",
+    "signature": "pub struct Reaction { pub state: SolutionState, pub potential: Array[F64], pub current: Array[F64], pub charge: F64, pub defect: Array[F64], pub iterations: Int, }",
+    "description": ""
+  },
+  {
+    "name": "Reactor",
+    "source": "reactive",
+    "signature": "pub struct Reactor { pub bath: ec.Electrolyte, pub active: Int, pub omega: Array[F64], pub law: electrode.Kinetics, pub reference: F64, pub volume: F64, pub width: F64, pub gradient: Array[diffusion.Conductivity], pub barrier: F64, pub nuclei: Array[F64], pub threshold: F64, pub gain: F64, }",
+    "description": "One depositing cation plus arbitrary spectator species. SI.\nnuclei is an additional density of active sites (m^-1) for nucleation.\nthreshold is a positive cathodic overpotential magnitude in volts."
+  },
+  {
     "name": "Refinement",
     "source": "adapt",
     "signature": "pub struct Refinement { pub mesh: fem.Mesh, pub parent: Array[Int], pub values: Array[F64], }",
@@ -543,6 +555,12 @@
     "name": "Solution",
     "source": "fem",
     "signature": "pub struct Solution { pub values: Array[F64], pub reactions: Array[F64], pub iterations: Int, }",
+    "description": ""
+  },
+  {
+    "name": "SolutionState",
+    "source": "reactive",
+    "signature": "pub struct SolutionState { pub metal: Array[F64], pub ions: Array[Array[F64]] }",
     "description": ""
   },
   {
@@ -790,6 +808,12 @@
     "source": "timeloop",
     "signature": "pub fn device_until(a: device.Device, s: device.DeviceState, start: F64, end: F64, opt: study.TimeControl, relax: F64, et: nl.Tolerance, mt: nl.Tolerance, outer: nl.Tolerance) -> Result[Evolution[device.DeviceState],String]",
     "description": ""
+  },
+  {
+    "name": "diffuse_seed",
+    "source": "reactive",
+    "signature": "pub fn diffuse_seed(m: fem.Mesh, binary: Array[F64], length: F64) -> Result[Array[F64],String]",
+    "description": "Mass-lumped Helmholtz filter with zero normal flux. Keeps integral of the\nbinary seed. Reject non-monotone meshes if smoothing leaves [0,1]."
   },
   {
     "name": "drift_step",
@@ -1072,6 +1096,12 @@
     "source": "forms",
     "signature": "pub fn quadrature(m: fem.Mesh, cell: Int) -> Result[Array[QuadraturePoint],String]",
     "description": "Symmetric degree-two quadrature. Weights include area or volume."
+  },
+  {
+    "name": "reactive_step",
+    "source": "reactive",
+    "signature": "pub fn reactive_step(m: fem.Mesh, a: Reactor, old: SolutionState, stress: Array[F64], damage: Array[F64], bias: F64, dt: F64, relax: F64, tol: nl.Tolerance) -> Result[Reaction,String]",
+    "description": "PNP and activity-dependent Butler-Volmer with Faraday-consistent phase change.\ndefect is the signed molar balance per species including external sources."
   },
   {
     "name": "read_panel",

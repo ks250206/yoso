@@ -1,0 +1,57 @@
+import yoso as y
+
+// Scaled dielectric for a reproducible two-ion test, not a calibrated cell.
+// The two preferred nucleation sites are adjacent to the metal front.
+fn main() -> Result[Unit,String] effects { Console } {
+  let grid = y.rectangle(8e-8,8e-8,8,8)?
+  let mut cells: Array[Array[Int]] = []
+  for row in 0..<8 { for col in 0..<8 {
+    let i = row*9+col
+    cells = cells.push([i,i+1,i+10]).push([i,i+10,i+9])
+  } }
+  let m = y.mesh(grid.vertices(),cells)?
+  let n = m.vertices().len()
+  let count = m.cells().len()
+  let zero = Array.filled(n,0.0)
+  let mut seed = zero
+  let mut stress = zero
+  let mut bc: Array[y.Fixed] = []
+  let mut nuclei = zero
+  for i in 0..<n {
+    if i < 36 { seed[i] = 1.0 }
+    if i >= 72 { bc = bc.push(y.fix(i,0.0)) }
+    stress[i] = -1e7*m.vertices()[i].y/8e-8
+  }
+  nuclei[38] = 9e8
+  nuclei[42] = 9e8
+  let law = y.Kinetics { exchange: 100.0, alpha: 0.5, electrons: 1, activation: 0.0, reference: 300.0 }
+  let c = Array.filled(n,10000.0)
+  let plus = y.Ion { charge: 1.0, diffusion: Array.filled(count,1e-14), log_gamma: zero, rates: zero }
+  let minus = y.Ion { charge: -1.0, diffusion: Array.filled(count,2e-14), log_gamma: zero, rates: zero }
+  let bath = y.Electrolyte { ions: [plus,minus], sites: 0.0, voltage: bc, permittivity: Array.filled(count,0.1),
+                             background: zero, temperature: 300.0 }
+  let a = y.Reactor { bath: bath, active: 0, omega: [5e-6,0.0], law: law, reference: 10000.0, volume: 1.3e-5,
+    width: 2e-8, gradient: Array.filled(count,y.isotropic(1e-10)), barrier: 1e6, nuclei: nuclei, threshold: 0.015, gain: 1.0 }
+  let u = y.diffuse_seed(m,seed,7e-9)?
+  assert (y.integral(m,u)?/y.integral(m,seed)?-1.0).abs() < 1e-9
+  let mut old = y.SolutionState { metal: u, ions: [c,c] }
+  let tol = y.Tolerance { absolute: 1e-7, relative: 1e-8, limit: 100 }
+  println("step,left,center,right,charge_C_per_m,Li_error,anion_error")
+  for j in 1..=6 {
+    let r = y.reactive_step(m,a,old,stress,zero,-0.04,0.001,0.65,tol)?
+    let s = r.state
+    let scale = y.integral(m,c)?
+    assert r.charge < 0.0 && r.defect[0].abs() < scale*1e-8 && r.defect[1].abs() < scale*1e-8
+    println(j.to_string()+","+s.metal[38].to_string()+","+s.metal[40].to_string()+","+s.metal[42].to_string()+","+
+      r.charge.to_string()+","+(r.defect[0]/scale).to_string()+","+(r.defect[1]/scale).to_string())
+    old = s
+  }
+  // Two separate advances of the 0.25 contour, both connected to the base.
+  assert u[38] < 0.25 && u[42] < 0.25
+  for i in [38,42] {
+    assert old.metal[i] > 0.25 && old.metal[i-9] > 0.25 && old.metal[i+9] < 0.25
+    assert old.metal[i-1] < 0.25 && old.metal[i+1] < 0.25
+  }
+  assert old.metal[40] < 0.25
+  Ok(())
+}

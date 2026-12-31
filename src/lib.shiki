@@ -37,3 +37,4 @@ pub import timeloop.{Evolution, evolve, cycle_until, device_until}
 pub import powder.{Powder, PowderPoint, PowderResponse, loose, powder_element}
 pub import mixed.{Interface, InterfaceState, Interaction, intact, interact}
 pub import tooling.{Press, PressState, PressResult, unpressed, press_step}
+pub import reactive.{Reactor, SolutionState, Reaction, diffuse_seed, reactive_step}

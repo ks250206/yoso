@@ -1,0 +1,173 @@
+import electrolyte as ec
+import electrode
+import fem
+import phase
+import forms
+import diffusion
+import nonlinear as nl
+import std.sparse as sp
+
+/// One depositing cation plus arbitrary spectator species. SI.
+/// nuclei is an additional density of active sites (m^-1) for nucleation.
+/// threshold is a positive cathodic overpotential magnitude in volts.
+pub struct Reactor {
+  pub bath: ec.Electrolyte, pub active: Int, pub omega: Array[F64], pub law: electrode.Kinetics,
+  pub reference: F64, pub volume: F64, pub width: F64, pub gradient: Array[diffusion.Conductivity],
+  pub barrier: F64, pub nuclei: Array[F64], pub threshold: F64, pub gain: F64,
+}
+pub struct SolutionState { pub metal: Array[F64], pub ions: Array[Array[F64]] }
+pub struct Reaction {
+  pub state: SolutionState, pub potential: Array[F64], pub current: Array[F64],
+  pub charge: F64, pub defect: Array[F64], pub iterations: Int,
+}
+
+/// Mass-lumped Helmholtz filter with zero normal flux. Keeps integral of the
+/// binary seed. Reject non-monotone meshes if smoothing leaves [0,1].
+pub fn diffuse_seed(m: fem.Mesh, binary: Array[F64], length: F64) -> Result[Array[F64],String] {
+  let n = m.vertices().len()
+  if binary.len() != n || !(length > 0.0 && length.is_finite()) { return Err("invalid seed") }
+  let count = m.cells().len()
+  let k = fem.assemble(m,Array.filled(count,length*length),Array.filled(count,0.0))?.stiffness
+  let w = phase.weights(m)
+  let mut data = k.values
+  let mut b = binary
+  for i in 0..<n {
+    if !(b[i] >= 0.0 && b[i] <= 1.0) { return Err("invalid seed fraction") }
+    b[i] = b[i]*w[i]
+    for p in k.offsets[i]..<k.offsets[i+1] {
+      if k.columns[p] == i { data[p] = data[p]+w[i] }
+    }
+  }
+  let sys = fem.System { stiffness: sp.csr(n,n,k.offsets,k.columns,data)?, load: b }
+  let u = sys.solve([])?.values
+  for v in u { if !(v >= 0.0 && v <= 1.0) { return Err("seed overshoot; refine or increase filter length") } }
+  Ok(u)
+}
+
+struct Drive {
+  mass: Array[F64], shift: Array[F64], stress: Array[F64], damage: Array[F64], poisson: sp.CSR, dt: F64,
+}
+struct Sweep { c: Array[F64], current: Array[F64] }
+
+// Explicit gradient energy, implicit concentration, site exclusion and potential.
+// Stress is tensile positive. Mechanical contributions to the redox potential
+// are the difference between solid and dissolved partial molar energies.
+fn sweep(m: fem.Mesh, a: Reactor, s: SolutionState, b: Drive, x: Array[F64]) -> Result[Sweep,String] {
+  let bath = a.bath
+  let n = b.mass.len()
+  let phi = ec.potential(m,b.poisson,bath,x)?
+  let rt = 8.314462618*bath.temperature
+  let nf = a.law.electrons.to_f64()*96485.33212
+  let mut ions: Array[ec.Ion] = []
+  let mut current = Array.filled(n,0.0)
+  for j in 0..<bath.ions.len() {
+    let ion = bath.ions[j]
+    let mut gamma = ion.log_gamma
+    let mut rates = ion.rates
+    for i in 0..<n {
+      gamma[i] = gamma[i]-a.omega[j]*b.stress[i]/rt
+      if j != a.active { continue }
+      let mut vacancy = 1.0
+      if bath.sites > 0.0 {
+        for k in 0..<bath.ions.len() { vacancy -= x[n*k+i]/bath.sites }
+      }
+      if vacancy <= 0.0 { return Err("no vacant sites") }
+      let act = x[n*j+i]*ion.log_gamma[i].exp()/(a.reference*vacancy)
+      let eta = b.shift[i]-phi[i]+(a.omega[j]-a.volume)*b.stress[i]/nf
+      let rate = ec.activity_rate(a.law,eta,bath.temperature,act)?
+      let u = s.metal[i]
+      let area = 6.0*u*(1.0-u)*(1.0+a.gain*b.damage[i])/a.width
+      let mut flux = area*rate.current
+      // Heterogeneous sites need no pre-existing diffuse interface.
+      if a.nuclei[i] > 0.0 && eta+a.threshold < rt*act.ln()/nf {
+        let onset = ec.activity_rate(a.law,eta+a.threshold,bath.temperature,act)?
+        flux += (1.0-u)*a.nuclei[i]*onset.current
+      }
+      current[i] = b.mass[i]*flux
+      rates[i] = rates[i]+current[i]/nf
+    }
+    ions = ions.push(ec.Ion { charge: ion.charge, diffusion: ion.diffusion, log_gamma: gamma, rates: rates })
+  }
+  let adjusted = ec.Electrolyte { ions: ions, temperature: bath.temperature, sites: bath.sites,
+    permittivity: bath.permittivity, voltage: bath.voltage, background: bath.background }
+  Ok(Sweep { c: ec.sweep(m,b.poisson,adjusted,s.ions,b.dt,x)?, current: current })
+}
+
+fn concentrations(m: fem.Mesh, a: Reactor, s: SolutionState, b: Drive, x: Array[F64]) -> Result[Array[F64],String] {
+  Ok(sweep(m,a,s,b,x)?.c)
+}
+
+/// PNP and activity-dependent Butler-Volmer with Faraday-consistent phase change.
+/// defect is the signed molar balance per species including external sources.
+pub fn reactive_step(m: fem.Mesh, a: Reactor, old: SolutionState, stress: Array[F64], damage: Array[F64],
+                     bias: F64, dt: F64, relax: F64, tol: nl.Tolerance) -> Result[Reaction,String] {
+  let n = m.vertices().len()
+  let count = m.cells().len()
+  let bath = a.bath
+  let k = bath.ions.len()
+  if a.active < 0 || a.active >= k || a.omega.len() != k || old.ions.len() != k || old.metal.len() != n ||
+     damage.len() != n || stress.len() != n || a.nuclei.len() != n || a.gradient.len() != count ||
+     bath.background.len() != n || bath.voltage.len() == 0 || !bias.is_finite() ||
+     bath.ions[a.active].charge != a.law.electrons.to_f64() || a.law.electrons < 1 {
+    return Err("invalid reactive model")
+  }
+  for v in [a.width,a.barrier,a.reference,a.volume,bath.temperature,dt] {
+    if !(v > 0.0 && v.is_finite()) { return Err("invalid positive coefficient") }
+  }
+  for v in [a.gain,a.threshold,bath.sites] {
+    if !(v >= 0.0 && v.is_finite()) { return Err("negative or invalid kinetic parameter") }
+  }
+  let mut x: Array[F64] = []
+  for j in 0..<k {
+    let ion = bath.ions[j]
+    if old.ions[j].len() != n || ion.rates.len() != n || ion.log_gamma.len() != n || !a.omega[j].is_finite() {
+      return Err("invalid species data")
+    }
+    for v in old.ions[j] { x = x.push(v) }
+  }
+  let psi = fem.assemble(m,bath.permittivity,Array.filled(count,0.0))?
+  fem.check_anchors(psi,bath.voltage,[])?
+  let w = phase.weights(m)
+  let mut media: Array[diffusion.Medium] = []
+  for g in a.gradient { media = media.push(diffusion.Medium { k: g, source: 0.0, capacity: 0.0, reaction: 0.0 }) }
+  let ku = sp.mul(diffusion.assemble_diffusion(m,media,[])?.stiffness,old.metal)?
+  let nf = a.law.electrons.to_f64()*96485.33212
+  let mut shift = Array.filled(n,0.0)
+  for i in 0..<n {
+    let u = old.metal[i]
+    if !(u >= 0.0 && u <= 1.0 && damage[i] >= 0.0 && damage[i] <= 1.0 && stress[i].is_finite() &&
+         a.nuclei[i] >= 0.0 && a.nuclei[i].is_finite()) { return Err("invalid phase, site or stress") }
+    shift[i] = bias+a.volume*(ku[i]/w[i]+2.0*a.barrier*u*(1.0-u)*(1.0-2.0*u))/nf
+  }
+  let b = Drive { mass: w, shift: shift, stress: stress, damage: damage, poisson: psi.stiffness, dt: dt }
+  let f = fn(c: Array[F64]) { concentrations(m,a,old,b,c) }
+  let fp = nl.couple(x,relax,tol,f)?
+  let final_sweep = sweep(m,a,old,b,fp.values)?
+  let mut metal = old.metal
+  let mut charge = 0.0
+  for i in 0..<n {
+    let q = dt*final_sweep.current[i]
+    charge += q
+    metal[i] = metal[i]-a.volume*q/(nf*w[i])
+    if !(metal[i] >= 0.0 && metal[i] <= 1.0 && final_sweep.c[n*a.active+i] > 0.0) {
+      return Err("phase overshoot or depletion; reduce dt")
+    }
+    if bath.sites > 0.0 {
+      let mut total = 0.0
+      for j in 0..<k { total += final_sweep.c[n*j+i] }
+      if total >= bath.sites { return Err("site saturation") }
+    }
+  }
+  let mut out: Array[Array[F64]] = []
+  let mut errors: Array[F64] = []
+  for j in 0..<k {
+    let field = final_sweep.c.slice(j*n,(j+1)*n).ok_or("missing species")?
+    out = out.push(field)
+    let mut change = forms.integral(m,field)?-forms.integral(m,old.ions[j])?
+    for rate in bath.ions[j].rates { change -= dt*rate }
+    if j == a.active { change += (forms.integral(m,metal)?-forms.integral(m,old.metal)?)/a.volume }
+    errors = errors.push(change)
+  }
+  Ok(Reaction { state: SolutionState { metal: metal, ions: out }, potential: ec.potential(m,psi.stiffness,bath,final_sweep.c)?,
+                current: final_sweep.current, charge: charge, defect: errors, iterations: fp.iterations })
+}
