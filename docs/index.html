@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>yoso（要素）｜Shiki 有限要素法ガイド</title>
+<link rel="stylesheet" href="style.css">
+<script src="plot.js" defer></script>
+<header><nav><a class="brand" href="#">△ yoso</a><a href="#run">実行</a><a href="#model">モデル</a><a href="#api">API</a><a href="https://github.com/ks250206/yoso">GitHub ↗</a></nav></header>
+<main>
+<p class="tag">SHIKI v0.14.3　 /　 有限要素法　 /　 実践ガイド</p>
+<h1>ペレット内部の電流と応力を追う</h1>
+<p>固体電解質の上に Li 層を置き、上面の中央だけを加圧して電圧をかけます。接触端の電流集中、変形、発熱、濃度の偏りを同じ断面で比較できます。図は純 Shiki の yoso が計算した VTK ファイルを読み込んでいます。</p>
+<section class="viewer" aria-label="計算結果">
+<div class="controls">
+<label>表示量 <select id="field">
+<option value="J_A_m2">電流密度の大きさ (A/m²)</option>
+<option value="V">電位 (mV)</option>
+<option value="yy_Pa">垂直応力 σyy (MPa)</option>
+<option value="mises_Pa">ミーゼス応力 (MPa)</option>
+<option value="u_m">変位の大きさ (nm)</option>
+<option value="Q_W_m3">ジュール発熱 (W/m³)</option>
+<option value="T_K">温度上昇 (µK)</option>
+<option value="c_mol_m3">濃度 (mol/m³)</option>
+</select></label>
+<label>細分倍率 <select id="refine"><option value="1">1 ×　91 節点</option><option value="2" selected>2 ×　325 節点</option><option value="3">3 ×　703 節点</option></select></label>
+<label><input type="checkbox" id="grid"> 要素線</label>
+</div>
+<div class="pad">↓　1 MPa　・　10 mV　↓</div>
+<canvas width="1200" height="600" aria-label="上部が Li 層、下部が電解質の解析断面"></canvas>
+<div class="ends"><span>底面 0 V ・ 298.15 K</span><span>幅 2 mm × 高さ 1 mm</span></div>
+<div class="legend"></div>
+<div id="scale" class="ends" aria-live="polite"></div>
+<div class="ends"><small id="note">読み込み中…</small><a id="download" href="pellet-2.vtk" download>VTK を保存 ↓</a></div>
+</section>
+<h2>どこまで値を信用できるか</h2>
+<p>細分倍率を上げると、総電流と最高温度の変化は小さくなります。一方、電極の端では規定電位から絶縁へ境界条件が急変し、局所ピークは収束していません。接触端の丸みや界面抵抗をモデル化するか、測定領域に合わせた面積平均を比較してください。</p>
+<table><thead><tr><th>要素数</th><th>電流 mA/m</th><th>最大 |J| A/m²</th><th>最大 ΔT µK</th></tr></thead><tbody>
+<tr><td><a href="pellet-1.vtk">144</a></td><td>2.2843</td><td>3.713</td><td>4.9855</td></tr>
+<tr><td><a href="pellet-2.vtk">576</a></td><td>2.2745</td><td>4.650</td><td>4.9839</td></tr>
+<tr><td><a href="pellet-3.vtk">1296</a></td><td>2.2707</td><td>6.830</td><td>4.9830</td></tr>
+</tbody></table>
+<p>単位奥行き当たりの電流は底面の節点反力から求めます。実装では電力と発熱積分、発熱と底面排熱、荷重と支持反力、輸送前後の物質量を検査します。表示範囲は図ごとに自動調整されます。</p>
+<h2 id="run">01　計算を再現する</h2>
+<p><a href="https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3">Shiki CLI v0.14.3</a> を PATH に置き、次を実行します。Linux x86_64 で検証しています。stage0 は同梱のフロントエンドです。</p>
+<pre>git clone https://github.com/ks250206/yoso
+cd yoso
+shiki --frontend stage0 test --timeout-ms 180000
+cd examples/pellet
+shiki --frontend stage0 run -- 2 1000000 0.01 &gt; result.vtk</pre>
+<p>引数は細分倍率（整数 1〜16、検証済み 1〜3）、圧力 Pa（正）、電圧 V（非ゼロ）の順です。ParaView の File → Open で読み込み、Apply → Color By → J_A_m2 → Magnitude を選びます。変形は Warp By Vector で u_m を指定し、倍率を記録してください。</p>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/pellet/src/main.shiki">連成例のソース</a>で、幅・高さ、荷重範囲、材料値を変更できます。上から厚さの 1/6 を Li 層とし、残りを電解質としています。材料境界を変える場合は節点列と一致させてください。</p>
+<h2 id="model">02　試料に合わせる</h2>
+<aside>この例は仮の物性値を使った数値検証です。特に Li 側の伝導率は計算例用の有効値です。金属 Li の電子伝導率や測定された材料特性を表しません。</aside>
+<table><thead><tr><th>入力（SI）</th><th>電解質</th><th>Li 層</th></tr></thead><tbody>
+<tr><td>ヤング率 / ポアソン比</td><td>30 GPa / 0.25</td><td>4.9 GPa / 0.36</td></tr>
+<tr><td>有効伝導率 S/m</td><td>0.1</td><td>1</td></tr>
+<tr><td>熱伝導率 W/(m K)</td><td>1</td><td>85</td></tr>
+<tr><td>拡散係数 m²/s</td><td>10⁻¹²</td><td>10⁻¹¹</td></tr>
+</tbody></table>
+<h3>成形圧と測定時の拘束圧を分ける</h3>
+<p>成形圧に対応する相対密度と伝導率を同一の負荷経路で測定し、昇順で渡します。<code>compact</code> は線形補間後、厚さ h = 質量 / (断面積 × 真密度 × 相対密度) を返します。例の数値では厚さ 1 mm、伝導率 0.1 S/m です。範囲外への外挿はできません。</p>
+<pre>import yoso as y
+
+fn sample() -&gt; Result[y.Pellet, String] {
+  let a = y.Sample { pressure: 1e8, density: 0.7, conductivity: 0.05 }
+  let b = y.Sample { pressure: 3e8, density: 0.9, conductivity: 0.15 }
+  y.compact([a,b], 2e8, 0.00016, 0.0001, 2000.0)
+}</pre>
+<p>返り値の thickness（m）を電解質の厚さ、conductivity を電解質の sigma に使います。除荷後に測定する場合は、除荷後の寸法と伝導率で校正してください。連成例の圧力引数は測定時の拘束圧です。</p>
+<h3>境界条件と連成方向</h3>
+<ol>
+<li><b>力学</b>　底辺の y 変位と左下の x 変位を固定し、上面中央の分布荷重を等価節点力に変換します。微小ひずみ、等方線形弾性、平面ひずみ、完全接着を仮定します。引張正、平均応力は面外成分を含む tr(σ)/3 です。</li>
+<li><b>電気 → 熱</b>　J = −σ∇V、Q = σ|∇V|² を要素ごとに計算し、Q を熱源として定常熱伝導を解きます。底面を接地・恒温、上面中央を定電位とし、他の電気境界は絶縁、底面以外は断熱です。</li>
+<li><b>電気・力学 → 輸送</b>　ψ = (zFV − Ωσₘ)/(RT)、流束 −D(∇c + c∇ψ)。z = 1、Ω = 1.3×10⁻⁵ m³/mol、T = 298.15 K。初期値 1000 mol/m³、全周遮断で 3600 秒を後退 Euler 法で一歩進めます。w = c exp(ψ) に変数変換し、集中質量と要素内平均係数を使います。時間刻みを半減して結果を比較してください。</li>
+</ol>
+<aside>一方向連成です。電気と輸送は界面をまたぐ連続場で、個別の電極反応や空間電荷は含みません。濃度による伝導率の変化、接触の開閉、圧密の局所塑性、Li の降伏・クリープ、有限変形は扱いません。</aside>
+<h2 id="api">03　自分のメッシュを解く</h2>
+<p>プロジェクトの隣に yoso を clone し、shiki.toml の [dependencies] に <code>yoso = { path = "../yoso" }</code> を追加します。すべての API は <code>import yoso as y</code> で利用できます。</p>
+<pre>import yoso as y
+
+fn solve(text: String) -&gt; Result[y.Field, String] {
+  let input = y.gmsh(text, 2)?
+  let m = input.domain
+  let mut k: Array[F64] = []
+  for id in input.regions {
+    k = k.push(if id == 1 { 0.1 } else { 1.0 })
+  }
+  let mut bc: Array[y.Fixed] = []
+  let points = m.vertices()
+  for i in 0..&lt;points.len() {
+    if points[i].y.abs() &lt; 1e-10 { bc = bc.push(y.fix(i,0.0)) }
+    if (points[i].y-0.001).abs() &lt; 1e-10 { bc = bc.push(y.fix(i,0.01)) }
+  }
+  y.conduction(m,k,Array.filled(k.len(),0.0),bc)
+}</pre>
+<p>Gmsh で一次三角形を作り、<code>gmsh sample.geo -2 -format msh2 -o sample.msh</code> で ASCII 2.2 に出力します。上の例は y = 0〜0.001 m、z = 0、Physical Surface 1 が電解質です。四面体は -3 と <code>gmsh(text,3)</code> を使用します。境界要素のタグは取り込まないため、拘束は座標等から指定します。単位変換は行いません。</p>
+<dl>
+<dt>mesh(points, cells) / rectangle(width, height, nx, ny)</dt>
+<dd>節点は std.geometry.Vec3、接続は 0 始まりの節点番号配列。要素方向は任意。混合要素、退化要素、未使用節点を拒否します。重複セル・交差・形状品質は別途点検してください。</dd>
+<dt>assemble(m, k, f) / conduction(m, k, f, fixed)</dt>
+<dd>一次形状関数の弱形式 ∫k∇Nᵢ·∇Nⱼ と ∫fNᵢ を要素内一定の係数で厳密積分します。k は正、f は体積源。各連結成分に少なくとも 1 点の規定値が必要です。Field の values と reactions は節点順、flux と dissipation は要素順です。</dd>
+<dt>elasticity(m, materials, forces, fixed)</dt>
+<dd>材料は要素順。自由膨張は Material.free_strain に αΔT などを指定します。荷重と fix の自由度番号は次元 × 節点番号 + 軸番号（x=0, y=1, z=2）。各物体の剛体運動を拘束します。2D の力は N/m、3D は N です。</dd>
+<dt>mean_stress(m, stress) / drift_step(m, D, c, psi, dt)</dt>
+<dd>平均応力を体積重みで節点に投影します。D は要素順、c と ψ は節点順。ψ は無次元で先頭節点との差を絶対値 40 以内とし、負濃度はエラーになります。異材界面での応力の平均化と粗いメッシュの影響を確認してください。</dd>
+<dt>vtk(m, nodeScalars, nodeVectors, cellScalars, cellVectors)</dt>
+<dd>Scalar と Vector の配列から ParaView 用 Legacy VTK テキストを返します。電流密度と応力は要素データのまま評価できます。</dd>
+</dl>
+<h3>解法と検証</h3>
+<p>CSR 疎行列を組み立て、既知自由度の行と列を消去します。96 自由度以下は Cholesky 分解、それを超える場合は Jacobi 前処理付き共役勾配法（相対許容誤差 10⁻¹⁰、反復上限は自由度の 4 倍）です。極端な材料比や扁平要素では条件が悪化します。剛体運動や材料値を見直し、節点反力と外力の釣り合いも確認してください。</p>
+<footer><a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト ↗</a>　 ·　 yoso 0.1.0　 ·　 MIT</footer>
+</main>
+</html>
