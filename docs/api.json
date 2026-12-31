@@ -6,10 +6,28 @@
     "description": ""
   },
   {
+    "name": "ACOperator",
+    "source": "frequency",
+    "signature": "pub struct ACOperator { /* private fields */ }",
+    "description": "Fixed geometry, materials, electrode linearization and depth. Off-diagonal\nblocks store the signed capacitance matrix per unit angular frequency."
+  },
+  {
+    "name": "ACSweep",
+    "source": "frequency",
+    "signature": "pub struct ACSweep { pub response: FrequencyResponse, pub iterations: Array[Int], pub relative_residual: Array[F64], pub used_guess: Array[Bool], }",
+    "description": "Diagnostics in input order, including repeated frequencies."
+  },
+  {
     "name": "Alloy",
     "source": "rheology",
     "signature": "pub struct Alloy { pub elastic: solid.Material, pub yield_stress: F64, pub hardening: F64, pub reference: F64, pub rate: F64, pub exponent: F64, }",
     "description": "J2 yield with linear isotropic hardening and Norton creep.\nrate is the equivalent creep rate at reference stress, in 1/s."
+  },
+  {
+    "name": "AssemblyPlan",
+    "source": "prepared",
+    "signature": "pub struct AssemblyPlan { /* private fields */ }",
+    "description": "Immutable scatter map from ordered square COO contributions to CSR slots."
   },
   {
     "name": "Basis",
@@ -270,6 +288,12 @@
     "description": ""
   },
   {
+    "name": "GeneralResult",
+    "source": "iterative",
+    "signature": "pub struct GeneralResult { pub values: Array[F64], pub iterations: Int, pub relative_residual: F64, pub used_guess: Bool, }",
+    "description": "Relative 2-norm of the row-scaled free residual. LU reports zero iterations."
+  },
+  {
     "name": "Grains",
     "source": "grains",
     "signature": "pub struct Grains { pub fractions: Array[Array[F64]], pub volumes: Array[F64] }",
@@ -346,6 +370,12 @@
     "source": "finite",
     "signature": "pub struct LargeStep { pub mesh: fem.Mesh, pub materials: Array[Bulk], pub forces: Array[F64], pub fixed: Array[fem.Fixed], pub pairs: Array[joint.Pair], }",
     "description": ""
+  },
+  {
+    "name": "LoadPlan",
+    "source": "prepared",
+    "signature": "pub struct LoadPlan { /* private fields */ }",
+    "description": "Fixed SPD operator after Dirichlet elimination. Rebuild when either the\nmatrix or prescribed values change. Only the applied load may vary."
   },
   {
     "name": "LoadStep",
@@ -714,10 +744,22 @@
     "description": ""
   },
   {
+    "name": "ac_at",
+    "source": "frequency",
+    "signature": "pub fn ac_at(op: ACOperator, hz: F64) -> Result[ACField,String]",
+    "description": "Recover nodal voltage and total terminal current at one frequency in Hz."
+  },
+  {
     "name": "ac_field",
     "source": "frequency",
     "signature": "pub fn ac_field(m: fem.Mesh, media: Array[Dielectric], positive: Port, negative: Port, hz: F64, depth: F64) -> Result[ACField,String]",
     "description": "Unit phasor applied to the positive metal, negative metal grounded.\nElectrode admittance g + i*w*Cdl per area, vertex quadrature."
+  },
+  {
+    "name": "ac_sweep",
+    "source": "frequency",
+    "signature": "pub fn ac_sweep(op: ACOperator, hz: Array[F64], warm: Bool) -> Result[ACSweep,String]",
+    "description": "Reuse the assembled blocks. With warm=true, try the preceding voltage\nas a BiCGSTAB initial guess. No state is shared across calls."
   },
   {
     "name": "activity_rate",
@@ -1002,6 +1044,12 @@
     "description": "Nonsymmetric CSR solve by pivoted dense LU on small systems, otherwise BiCGSTAB."
   },
   {
+    "name": "general_solve_from",
+    "source": "iterative",
+    "signature": "pub fn general_solve_from(sys: fem.System, fixed: Array[fem.Fixed], previous: Array[F64]) -> Result[GeneralResult,String]",
+    "description": "Warm-start BiCGSTAB above 256 DOFs. Dense LU ignores a validated guess."
+  },
+  {
     "name": "gmsh",
     "source": "exchange",
     "signature": "pub fn gmsh(text: String, dim: Int) -> Result[TaggedMesh, String]",
@@ -1188,10 +1236,28 @@
     "description": "Predict the compressed thickness divided by initial thickness, and sigma in S/m.\nReject pressure extrapolation. The model has no unloading branch."
   },
   {
+    "name": "prepare_ac",
+    "source": "frequency",
+    "signature": "pub fn prepare_ac(m: fem.Mesh, media: Array[Dielectric], positive: Port, negative: Port, depth: F64) -> Result[ACOperator,String]",
+    "description": "Assemble conductance and capacitance once for a linear frequency sweep."
+  },
+  {
+    "name": "prepare_assembly",
+    "source": "prepared",
+    "signature": "pub fn prepare_assembly(n: Int, rows: Array[Int], columns: Array[Int]) -> Result[AssemblyPlan,String]",
+    "description": "Preserve the original triplet order, including duplicate entries."
+  },
+  {
     "name": "prepare_fracture",
     "source": "phase",
     "signature": "pub fn prepare_fracture(m: fem.Mesh, gc: F64, length: F64, seed: Array[Int]) -> Result[FractureOperator,String]",
     "description": ""
+  },
+  {
+    "name": "prepare_loads",
+    "source": "prepared",
+    "signature": "pub fn prepare_loads(matrix: sp.CSR, fixed: Array[fem.Fixed], incomplete: Bool) -> Result[LoadPlan,String]",
+    "description": "Choose full sparse Cholesky (false) or reusable IC(0) with PCG (true)."
   },
   {
     "name": "prescribe",
@@ -1242,6 +1308,12 @@
     "description": "Read the versioned single-row model exported by the browser workbench."
   },
   {
+    "name": "reassemble",
+    "source": "prepared",
+    "signature": "pub fn reassemble(plan: AssemblyPlan, values: Array[F64]) -> Result[sp.CSR,String]",
+    "description": "Sum new contributions in input order. Cancelled slots survive in the plan."
+  },
+  {
     "name": "rectangle",
     "source": "fem",
     "signature": "pub fn rectangle(width: F64, height: F64, nx: Int, ny: Int) -> Result[Mesh, String]",
@@ -1288,6 +1360,12 @@
     "source": "phase",
     "signature": "pub fn solve_fracture(op: FractureOperator, driving: Array[F64], previous: Array[F64]) -> Result[fem.Solution,String]",
     "description": "Solve the prepared AT2 equation. Previous damage is a numerical initial\nguess only. Apply irreversibility against the committed state separately."
+  },
+  {
+    "name": "solve_load",
+    "source": "prepared",
+    "signature": "pub fn solve_load(op: LoadPlan, load: Array[F64], tol: F64, limit: Int) -> Result[iterative.Iterative,String]",
+    "description": "Solve another load case, restoring prescribed values and computing reactions\nwith the original stiffness. Direct solves report zero iterations."
   },
   {
     "name": "solve_panel",

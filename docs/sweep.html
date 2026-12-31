@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>電解質の周波数掃引と荷重ケース | yoso 1.7</title>
+<link rel="stylesheet" href="style.css">
+<style>
+#pick{width:100%;accent-color:var(--teal)}output{font-variant-numeric:tabular-nums}
+#hz{font-size:1.3em;color:var(--teal);font-weight:700}
+#chart{margin-bottom:0} #chart text{font:16px system-ui;fill:var(--ink)}
+#chart path{fill:none;stroke-width:3;stroke-linejoin:round}
+#field{display:block;margin:.4em 0} .viewer{overflow-x:auto}
+</style>
+<script type="module" src="sweep.js"></script>
+<header><nav><a class="brand" href="./">△ yoso</a><a href="#eis">掃引</a><a href="#loads">荷重</a><a href="#assembly">組立</a><a href="api.html">API</a></nav></header>
+<main>
+<p class="tag">YOSO 1.7.0　 /　 SHIKI v0.14.3</p>
+<h1>電解質の周波数掃引と荷重ケース</h1>
+<p>同じ電解質層を 21 通りの条件で解きます。周波数を変えるときは導電率と容量の行列を保持し、直前の電位を初期値に使えます。直流で電流密度だけを変えるときは、行列の分解結果も再利用できます。</p>
+<div class="viewer">
+<b>周波数ごとの BiCGSTAB 反復数</b>
+<p>10〜1,000 Hz の合計は、毎回ゼロから解くと 891 回、前回の電位を使うと 406 回でした。スライダーで各点の FEM 計算結果を確認できます。</p>
+<div id="readout" hidden>
+<figure id="chart">
+<svg viewBox="0 0 540 210" role="img" aria-label="初回は両方とも44回、以降は前回解を使うと18から19回程度">
+<g stroke="#cddbd9"><line x1="36" x2="516" y1="20" y2="20"/><line x1="36" x2="516" y1="95" y2="95"/><line x1="36" x2="516" y1="170" y2="170"/></g>
+<text x="4" y="26">50</text><text x="4" y="101">25</text><text x="12" y="176">0</text>
+<text x="36" y="198">10 Hz</text><text x="276" y="198" text-anchor="middle">100 Hz</text><text x="516" y="198" text-anchor="end">1,000 Hz</text>
+<path id="cold" stroke="#647f88" stroke-dasharray="6 3"/>
+<path id="warm" stroke="#02685d"/>
+<line id="marker" y1="12" y2="170" stroke="#d88b22" stroke-width="2"/>
+</svg>
+<figcaption>破線はゼロ初期値、実線は前回解を利用。横軸は周波数の対数です。</figcaption>
+</figure>
+<div class="controls"><label for="pick">周波数を選択</label><output id="hz" for="pick"></output></div>
+<input id="pick" type="range" min="0" max="20" value="10" step="1">
+<output id="field" for="pick"></output>
+<table><thead><tr><th>初期値</th><th>反復数</th><th>相対残差</th><th>Z の相対誤差</th></tr></thead>
+<tbody><tr><td>ゼロ</td><td id="ci"></td><td id="cr"></td><td id="ce"></td></tr>
+<tr><td>前回解</td><td id="wi"></td><td id="wr"></td><td id="we"></td></tr></tbody></table>
+</div>
+<p id="status">数値は次の CSV から確認できます。</p>
+<a href="experiments/sweep.csv">前回解ありの CSV</a>　·　<a href="experiments/sweep-cold.csv">ゼロ初期値の CSV</a>
+</div>
+
+<h2 id="eis">周波数だけを変える</h2>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/sweep/src/main.shiki">sweep の全コード</a>では、厚さ 1 mm、電極面積 1 mm × 10 mm の均質層を 16 × 10 分割しました。187 節点の電位を実部と虚部に分けて 374 自由度で解きます。伝導率は 0.1 S/m、誘電率は 10⁻⁹ F/m。両界面はそれぞれ 400 S/m² と 0.1 F/m² の並列回路で近似しています。</p>
+<pre>let op = y.prepare_ac(m,media,a,b,0.01)?
+let run = y.ac_sweep(op,[10.0,100.0,1000.0],true)?
+let z = run.response
+let field = y.ac_at(op,100.0)?</pre>
+<p><a href="api.html#prepare_ac">prepare_ac</a> の最後の引数は 2D で奥行き（m）、3D で 1.0 です。物性や形状、電極の位置、動作点が変わったら作り直します。<a href="api.html#ac_at">ac_at</a> では指定周波数の節点電位と端子電流を取得できます。</p>
+<p><a href="api.html#ac_sweep">ac_sweep</a> は入力順と重複を保持します。最後の引数を false にすると毎回ゼロから解きます。初回は常にゼロです。結果の <code>used_guess</code> は各点で前回解を使ったかを示します。従来の <code>impedance</code> も内部で前回解を試します。測定スペクトルの解析や作図は <a href="advanced.html#eis">Zairyo への引き渡し例</a>を参照してください。</p>
+<h3>解析解と比較する</h3>
+<p>角周波数 ω = 2πf、時間規約 exp(+iωt) で、バルク抵抗は 1,000 Ω、両界面の抵抗の和は 500 Ω です。この配置では次の直列和が解析解になります。</p>
+<pre>Z(ω) = 1000 / (1 + iω × 10⁻⁸)
+     +  500 / (1 + iω × 2.5 × 10⁻⁴)  [Ω]</pre>
+<p>前回解を用いた 21 点の最大相対誤差 |Z − Z解析| / |Z解析| は 2.39×10⁻¹⁰ でした。行ごとの最大絶対値で割った系の相対残差は最大 2.14×10⁻¹¹ です。残差が小さくても、端子電流が非常に小さいと Z の誤差が大きくなることがあります。</p>
+<aside>一般の非対称系には <a href="api.html#general_solve_from">general_solve_from</a> を使います。全自由度が 256 以下なら密 LU で解きます。それを超えると現在の拘束値を反映し、初期残差を減らせる場合に BiCGSTAB で補正します。補正が失敗した場合はゼロから再試行します。反復数は採用した解の計算分です。</aside>
+
+<h2 id="loads">同じ行列で荷重を変える</h2>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/loads/src/main.shiki">loads の全コード</a>では、左端を 0 V に固定し、右端からの流入電流密度 j を −10〜10 A/m² に変えます。電位は φ(x) = jx/σ で、j = 10 A/m² のとき右端は 0.1 V です。左端の反力は奥行き 1 m あたり −0.01 A となり、流入と釣り合います。<a href="experiments/loads.csv">全 21 条件の CSV</a></p>
+<pre>let op = y.prepare_loads(a,fixed,false)?
+let first = y.solve_load(op,load1,1e-10,1000)?
+let second = y.solve_load(op,load2,1e-10,1000)?</pre>
+<p>拘束後に対称正定値となる行列が対象です。<a href="api.html#prepare_loads">prepare_loads</a> の末尾が false なら疎コレスキー分解、true なら不完全コレスキー分解 IC(0) を保持します。<a href="api.html#solve_load">solve_load</a> は元の行列から反力を求め、自由度上の残差を検査します。直接法は反復数 0 を返します。</p>
+<p>直接法では分解時に非零項が増えることがあります。IC(0) は元の下三角の非零位置だけを使い、正のピボットが得られない場合はエラーを返します。行列や拘束値が変わったら分解をやり直してください。単発の解析には既存の <a href="api.html#sparse_solve">sparse_solve</a> も利用できます。</p>
+
+<h2 id="assembly">要素の接続が同じで係数が変わる場合</h2>
+<p>次は 2 本の棒が節点 1 を共有する例です。<a href="api.html#prepare_assembly">prepare_assembly</a> は要素の行・列番号を受け取り、重複項の加算先を保持します。<a href="api.html#reassemble">reassemble</a> には初回と同じ順番で値を渡します。中央の対角項は 2 + 3 = 5 になります。</p>
+<pre>let plan = y.prepare_assembly(3,
+  [0,0,1,1, 1,1,2,2],
+  [0,1,0,1, 1,2,1,2])?
+let a = y.reassemble(plan,
+  [2.0,-2.0,-2.0,2.0, 3.0,-3.0,-3.0,3.0])?</pre>
+<p>合計がゼロになった項も、次の組み立てで再び非零にできます。メッシュの接続、自由度番号、寄与の順番を変えたら対応表も再作成してください。</p>
+
+<h2 id="timing">測定を再現する</h2>
+<pre>git clone --branch v1.7.0 https://github.com/ks250206/yoso
+cd yoso
+python3 scripts/bench_sweep.py</pre>
+<table><thead><tr><th>計算方法</th><th>1 回目</th><th>2 回目</th><th>3 回目</th><th>中央値</th></tr></thead>
+<tbody>
+<tr><td>交流・ゼロ初期値</td><td>1.243</td><td>1.054</td><td>1.176</td><td>1.176</td></tr>
+<tr><td>交流・前回解</td><td>1.119</td><td>1.078</td><td>1.040</td><td>1.078</td></tr>
+<tr><td>直流・標準 CG</td><td>1.007</td><td>1.257</td><td>1.257</td><td>1.257</td></tr>
+<tr><td>直流・疎コレスキー</td><td>1.238</td><td>1.052</td><td>1.369</td><td>1.238</td></tr>
+<tr><td>直流・IC(0) 再利用</td><td>1.150</td><td>1.166</td><td>1.466</td><td>1.166</td></tr>
+</tbody></table>
+<p>単位は秒です。Linux x86_64、Shiki v0.14.3 の stage0 で実行順を入れ替え、CLI 起動、行列の準備、21 条件の求解、検証と CSV 出力を含めて測定しました。交流は両方式とも行列を再利用します。直流の標準 CG は毎回 IC(0) を構築します。測定範囲は重なっており、他の環境や規模で同じ時間差が出るとは限りません。</p>
+<footer><a href="./#examples">全例題</a>　·　<a href="reuse.html">連成と前回解</a>　·　<a href="https://github.com/ks250206/yoso/blob/main/scripts/bench_sweep.py">測定用スクリプト</a></footer>
+</main></html>

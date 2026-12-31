@@ -1,11 +1,13 @@
 # yoso（要素）
 
-純 Shiki の汎用有限要素ライブラリ v1.6.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
+純 Shiki の汎用有限要素ライブラリ v1.7.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
 
-[v1.6 前回解と行列の再利用](https://ks250206.github.io/yoso/reuse.html) · [v1.5 圧密試験の CSV から物性を同定](https://ks250206.github.io/yoso/loading.html) · [v1.1–1.4 圧密から Li 電析・変形・破壊まで](https://ks250206.github.io/yoso/coupled.html) · [v1.0 ガイド](https://ks250206.github.io/yoso/v1.html) · [公開 API 検索](https://ks250206.github.io/yoso/api.html) · [ブラウザで電気・熱解析](https://ks250206.github.io/yoso/bench.html) · [v0.5–0.7 の実践ガイドと Li 電析ビューア](https://ks250206.github.io/yoso/research.html) · [v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
+[v1.7 EIS と荷重の反復計算](https://ks250206.github.io/yoso/sweep.html) · [v1.6 前回解と行列の再利用](https://ks250206.github.io/yoso/reuse.html) · [v1.5 圧密試験の CSV から物性を同定](https://ks250206.github.io/yoso/loading.html) · [v1.1–1.4 圧密から Li 電析・変形・破壊まで](https://ks250206.github.io/yoso/coupled.html) · [v1.0 ガイド](https://ks250206.github.io/yoso/v1.html) · [公開 API 検索](https://ks250206.github.io/yoso/api.html) · [ブラウザで電気・熱解析](https://ks250206.github.io/yoso/bench.html) · [v0.5–0.7 の実践ガイドと Li 電析ビューア](https://ks250206.github.io/yoso/research.html) · [v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
 
 | 例題 | 学べること | 検証量 |
 | --- | --- | --- |
+| [sweep](examples/sweep/src/main.shiki) | EIS の周波数掃引 | インピーダンスの解析解と反復数 |
+| [loads](examples/loads/src/main.shiki) | 同じ試料での電流密度の変更 | 電位分布と電流収支 |
 | [loading](examples/loading) | 圧密中の厚さと伝導率の同定 | 検証点の誤差と平板の電流 |
 | [adaptive_device](examples/adaptive_device/src/main.shiki) | 四場連成の自動時間刻み | 局所誤差と物質収支 |
 | [meshes](examples/meshes/src/main.shiki) | 電析・損傷の収束調査 | 分割数と刻み幅への依存性 |
@@ -76,6 +78,13 @@ fn main() -> Result[Unit, String] effects { Console } {
 }
 ```
 
+## v1.7 の周波数掃引と荷重ケース
+
+- `impedance` は導電率と容量の行列を一度組み立てます。`prepare_ac` と `ac_sweep` では周波数ごとの残差、反復数、前回解の採否も取得できます。均質層の 21 点で BiCGSTAB の合計反復数が 891 回から 406 回に減りました。
+- 非対称系に前回解を渡すには `general_solve_from` を使います。同じ正定値行列で右辺だけ変える場合は `prepare_loads` と `solve_load` で疎コレスキー分解または IC(0) を再利用できます。
+- `prepare_assembly` と `reassemble` は、同じ順番で並ぶ要素の寄与を CSR に集約します。係数を変更した場合、数値分解は作り直します。
+- [測定条件と各周波数の結果](https://ks250206.github.io/yoso/sweep.html) · [比較スクリプト](scripts/bench_sweep.py)
+
 ## v1.6 の反復計算
 
 - `sparse_solve_from` は前回の解を初期値に使い、変更された拘束を反映して補正方程式を解きます。局所荷重を変えた 65,536 自由度の例では CG が 270 回から 153 回に減りました。
@@ -114,6 +123,7 @@ fn main() -> Result[Unit, String] effects { Console } {
 
 | モジュール | 主な API |
 | --- | --- |
+| [prepared](src/prepared.shiki) | prepare_assembly, reassemble, prepare_loads, solve_load |
 | [loading](src/loading.shiki) | read_loading, fit_loading, predict_loading, validate_loading |
 | [transfer](src/transfer.shiki) | refine_model, inherit_cells, prolong, transfer_mechanics, transfer_cycle |
 | [timeloop](src/timeloop.shiki) | evolve, cycle_until, device_until |
@@ -131,10 +141,10 @@ fn main() -> Result[Unit, String] effects { Console } {
 | [crack](src/crack.shiki) / [plating](src/plating.shiki) / [grains](src/grains.shiki) | crack_step, plating_step, grain_step |
 | [adapt](src/adapt.shiki) / [highorder](src/highorder.shiki) | estimate_error, adapt_mesh, refine, p2, lagrange |
 | [axis](src/axis.shiki) | axis_system, axis_pressure, axis_solid |
-| [iterative](src/iterative.shiki) | sparse_solve, sparse_solve_from, chain_solve |
+| [iterative](src/iterative.shiki) | sparse_solve, sparse_solve_from, chain_solve, general_solve, general_solve_from |
 | [finite](src/finite.shiki) / [joint](src/joint.shiki) | finite_step, powder_update, coulomb, contact_resistance |
 | [device](src/device.shiki) | Device, DeviceState, device_step |
-| [frequency](src/frequency.shiki) | harmonic, ac_field, linearized_port, impedance |
+| [frequency](src/frequency.shiki) | harmonic, ac_field, linearized_port, impedance, prepare_ac, ac_at, ac_sweep |
 | [phase](src/phase.shiki) | allen_cahn, cahn_hilliard, fracture_phase, fracture_seeded, prepare_fracture, solve_fracture |
 | [nonlinear](src/nonlinear.shiki) | newton, couple, couple_with, Tolerance |
 | [rheology](src/rheology.shiki) | Alloy, History, virgin, update_material |

@@ -35,6 +35,8 @@ jobs:
             (cd "$dir" && shiki --frontend stage0 run "${opts[@]}" > "$RUNNER_TEMP/$model.out")
             test -s "$RUNNER_TEMP/$model.out"
           done
+          (cd examples/sweep && shiki --frontend stage0 run -- cold > "$RUNNER_TEMP/sweep-cold.out")
+          (cd examples/loads && shiki --frontend stage0 run -- ic0 > "$RUNNER_TEMP/loads-ic0.out")
           python3 scripts/regression.py "$RUNNER_TEMP"
           (cd examples/restart && shiki --frontend stage0 run --policy policy.json -- save ci.state &&
             shiki --frontend stage0 run --policy policy.json -- load ci.state > "$RUNNER_TEMP/resumed.out")

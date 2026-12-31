@@ -1,0 +1,192 @@
+import std.sparse as sp
+import fem
+import iterative
+
+// First index at or after column j in the sorted CSR row i.
+fn locate(a: sp.CSR, i: Int, j: Int) -> Int {
+  let mut lo = a.offsets[i]
+  let mut hi = a.offsets[i+1]
+  while lo < hi {
+    let m = (lo+hi)/2
+    if a.columns[m] < j { lo = m+1 } else { hi = m }
+  }
+  lo
+}
+
+/// Immutable scatter map from ordered square COO contributions to CSR slots.
+pub struct AssemblyPlan {
+  n: Int, offsets: Array[Int], columns: Array[Int], slots: Array[Int],
+}
+
+/// Preserve the original triplet order, including duplicate entries.
+pub fn prepare_assembly(n: Int, rows: Array[Int], columns: Array[Int]) -> Result[AssemblyPlan,String] {
+  fem.check_sparse_size(n,rows.len())?
+  let a = sp.coo(n,n,rows,columns,Array.filled(rows.len(),1.0))?
+  let mut slots: Array[Int] = []
+  for p in 0..<rows.len() { slots = slots.push(locate(a,rows[p],columns[p])) }
+  Ok(AssemblyPlan { n: n, offsets: a.offsets, columns: a.columns, slots: slots })
+}
+
+/// Sum new contributions in input order. Cancelled slots survive in the plan.
+pub fn reassemble(plan: AssemblyPlan, values: Array[F64]) -> Result[sp.CSR,String] {
+  if values.len() != plan.slots.len() { return Err("assembly value count mismatch") }
+  let mut data = Array.filled(plan.columns.len(),0.0)
+  for p in 0..<values.len() {
+    let slot = plan.slots[p]
+    data[slot] = data[slot]+values[p]
+    if !data[slot].is_finite() { return Err("invalid assembly contribution") }
+  }
+  sp.csr(plan.n,plan.n,plan.offsets,plan.columns,data)
+}
+
+/// Fixed SPD operator after Dirichlet elimination. Rebuild when either the
+/// matrix or prescribed values change. Only the applied load may vary.
+pub struct LoadPlan {
+  original: sp.CSR, reduced: sp.CSR, locked: Array[Bool], prescribed: Array[F64],
+  shift: Array[F64], factor: sp.CholeskyFactor, incomplete: Bool,
+}
+
+// IC(0) in natural order. Intersect the completed row prefixes without
+// introducing fill. The native sparse triangular solve applies (L L^T)^-1.
+fn ic0(a: sp.CSR) -> Result[sp.CholeskyFactor,String] {
+  let n = a.rows
+  let mut offsets = [0]
+  let mut cols: Array[Int] = []
+  let mut data: Array[F64] = []
+  let mut perm: Array[Int] = []
+  for i in 0..<n {
+    perm = perm.push(i)
+    let mut pivot = 0.0
+    for p in a.offsets[i]..<a.offsets[i+1] {
+      let j = a.columns[p]
+      let v = a.values[p]
+      if j == i {
+        pivot += v
+      } else {
+        let q = locate(a,j,i)
+        if q == a.offsets[j+1] || a.columns[q] != i || (v-a.values[q]).abs() > 1e-12*v.abs().max(a.values[q].abs()) {
+          return Err("IC(0) requires symmetry")
+        }
+        if j < i {
+          let mut x = v
+          let mut left = offsets[i]
+          let mut right = offsets[j]
+          let diag = offsets[j+1]-1
+          while left < cols.len() && right < diag {
+            if cols[left] == cols[right] {
+              x -= data[left]*data[right]
+              left += 1
+              right += 1
+            } else if cols[left] < cols[right] { left += 1 }
+            else { right += 1 }
+          }
+          x = x/data[diag]
+          pivot -= x*x
+          cols = cols.push(j)
+          data = data.push(x)
+        }
+      }
+    }
+    if !(pivot > 0.0 && pivot.is_finite()) { return Err("nonpositive IC(0) pivot at row "+i.to_string()) }
+    cols = cols.push(i)
+    data = data.push(pivot.sqrt())
+    offsets = offsets.push(cols.len())
+  }
+  let l = sp.csr(n,n,offsets,cols,data)?
+  Ok(sp.CholeskyFactor { l: l, perm: perm, nnz_a: a.values.len(), nnz_l: l.values.len() })
+}
+
+/// Choose full sparse Cholesky (false) or reusable IC(0) with PCG (true).
+pub fn prepare_loads(matrix: sp.CSR, fixed: Array[fem.Fixed], incomplete: Bool) -> Result[LoadPlan,String] {
+  let n = matrix.rows
+  fem.check_sparse_size(n,matrix.values.len())?
+  if matrix.cols != n { return Err("expected square stiffness") }
+  let a = sp.csr(n,n,matrix.offsets,matrix.columns,matrix.values)?
+  let mut locked = Array.filled(n,false)
+  let mut g = Array.filled(n,0.0)
+  for c in fixed {
+    if c.dof < 0 || c.dof >= n || locked[c.dof] || !c.value.is_finite() { return Err("invalid constraint") }
+    locked[c.dof] = true
+    g[c.dof] = c.value
+  }
+  let mut entries = a.values
+  for i in 0..<n {
+    let mut diagonal = false
+    for p in a.offsets[i]..<a.offsets[i+1] {
+      let j = a.columns[p]
+      if i == j { diagonal = true }
+      if locked[i] || locked[j] { entries[p] = if i == j { 1.0 } else { 0.0 } }
+    }
+    if !diagonal { return Err("missing diagonal") }
+  }
+  let k = sp.csr(n,n,a.offsets,a.columns,entries)?
+  let factor = if incomplete { ic0(k)? } else { sp.cholesky(k)? }
+  Ok(LoadPlan { original: a, reduced: k, locked: locked, prescribed: g,
+    shift: sp.mul(a,g)?, factor: factor, incomplete: incomplete })
+}
+
+fn dot(a: Array[F64], b: Array[F64]) -> F64 {
+  let mut sum = 0.0
+  for i in 0..<a.len() { sum += a[i]*b[i] }
+  sum
+}
+
+fn pcg(op: LoadPlan, rhs: Array[F64], tol: F64, limit: Int) -> Result[(Array[F64],Int),String] {
+  let n = rhs.len()
+  let mut x = Array.filled(n,0.0)
+  let mut r = rhs
+  let mut p = Array.filled(n,0.0)
+  let mut last = 1.0
+  for step in 1..=limit {
+    let z = sp.cholesky_solve(op.factor,r)?
+    let rho = dot(r,z)
+    if !(rho > 0.0 && rho.is_finite()) { return Err("invalid preconditioned residual") }
+    let beta = if step == 1 { 0.0 } else { rho/last }
+    for i in 0..<n { p[i] = z[i]+beta*p[i] }
+    let ap = sp.mul(op.reduced,p)?
+    let curvature = dot(p,ap)
+    if !(curvature > 0.0 && curvature.is_finite()) { return Err("PCG requires a positive definite operator") }
+    let alpha = rho/curvature
+    for i in 0..<n {
+      x[i] = x[i]+alpha*p[i]
+      r[i] = r[i]-alpha*ap[i]
+    }
+    if iterative.norm(r) <= tol { return Ok((x,step)) }
+    last = rho
+  }
+  Err("prepared PCG iteration limit reached")
+}
+
+/// Solve another load case, restoring prescribed values and computing reactions
+/// with the original stiffness. Direct solves report zero iterations.
+pub fn solve_load(op: LoadPlan, load: Array[F64], tol: F64, limit: Int) -> Result[iterative.Iterative,String] {
+  let n = op.original.rows
+  if load.len() != n || !(tol > 0.0 && tol < 1.0) || limit < 1 || limit > fem.sparse_limits().iterations {
+    return Err("invalid load size, tolerance or limit")
+  }
+  let mut b = load
+  for i in 0..<n {
+    if !load[i].is_finite() { return Err("invalid load") }
+    b[i] = if op.locked[i] { 0.0 } else { load[i]-op.shift[i] }
+  }
+  let scale = iterative.norm(b)
+  if !scale.is_finite() { return Err("invalid free load") }
+  let mut x = op.prescribed
+  let mut steps = 0
+  if scale > 0.0 {
+    for i in 0..<n { b[i] = b[i]/scale }
+    let (u,count) = if op.incomplete { pcg(op,b,tol,limit)? } else { (sp.cholesky_solve(op.factor,b)?,0) }
+    steps = count
+    for i in 0..<n { if !op.locked[i] { x[i] = scale*u[i] } }
+  }
+  let mut reactions = sp.mul(op.original,x)?
+  for i in 0..<n {
+    reactions[i] = reactions[i]-load[i]
+    if !reactions[i].is_finite() { return Err("invalid reaction") }
+    b[i] = if op.locked[i] { 0.0 } else { reactions[i] }
+  }
+  let rel = if scale > 0.0 { iterative.norm(b)/scale } else { iterative.norm(b) }
+  if !(rel <= 10.0*tol) { return Err("true load residual exceeds tolerance") }
+  let solution = fem.Solution { values: x, reactions: reactions, iterations: steps }
+  Ok(iterative.Iterative { solution: solution, relative_residual: rel, used_ic0: steps > 0 })
+}

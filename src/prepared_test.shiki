@@ -1,0 +1,149 @@
+import std.sparse as sp
+import fem
+import prepared as p
+import iterative as it
+import frequency as ac
+import boundary as b
+
+@test fn coo_duplicates_and_reactivation() -> Result[Unit,String] {
+  let plan = p.prepare_assembly(3,[2,0,2,2,0],[0,1,0,1,0])?
+  let a = p.reassemble(plan,[4.0,2.0,-4.0,5.0,1.0])?
+  let c = p.reassemble(plan,[4.0,0.0,1.0,2.0,2.0])?
+  let x = [1.0,3.0,0.0]
+  assert sp.mul(a,x)?[2] == 15.0 && sp.mul(c,x)?[2] == 11.0
+  assert sp.mul(a,x)?[0] == 7.0 && sp.mul(c,x)?[0] == 2.0
+  assert p.prepare_assembly(2,[2],[0]).is_err() && p.prepare_assembly(2,[0],[]).is_err()
+  assert p.reassemble(plan,[2.0]).is_err()
+  assert p.reassemble(plan,[1e308,0.0,1e308,0.0,0.0]).is_err()
+  Ok(())
+}
+
+@test fn repeated_load_reactions_and_zero_rhs() -> Result[Unit,String] {
+  let a = sp.from_dense(3,3,[1.0,-1.0,0.0,-1.0,2.0,-1.0,0.0,-1.0,1.0])?
+  for ic in [false,true] {
+    let op = p.prepare_loads(a,[fem.fix(0,2.0)],ic)?
+    for f in [1.0,-3.0,0.0,1.0] {
+      let res = p.solve_load(op,[1.0,0.0,f],1e-11,1)?
+      assert res.used_ic0 == ic && res.relative_residual < 1e-11
+      let s = res.solution
+      assert s.values[0] == 2.0 && (s.values[2]-2.0-2.0*f).abs() < 1e-12
+      assert (s.reactions[0]+f+1.0).abs() < 1e-12
+    }
+    let zero = p.solve_load(op,[0.0,-2.0,0.0],1e-10,5)?
+    assert zero.solution.iterations == 0 && zero.solution.values[1] == 0.0
+    assert !zero.used_ic0 && p.solve_load(op,[],1e-10,5).is_err()
+    assert p.solve_load(op,[1.0,2.0,3.0],1.0,1).is_err()
+    assert p.prepare_loads(a,[fem.fix(0,1.0),fem.fix(0,1.0)],ic).is_err()
+    assert p.prepare_loads(sp.from_dense(2,2,[1.0,0.0,1.0,2.0])?,[],ic).is_err()
+    assert p.prepare_loads(sp.from_dense(2,2,[1.0,2.0,2.0,1.0])?,[],ic).is_err()
+  }
+  Ok(())
+}
+
+@test fn incomplete_factor_needs_iterations() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,8,6)?
+  let sys = fem.assemble(m,Array.filled(96,1.0),Array.filled(96,2.0))?
+  let bc = [fem.fix(0,1.0),fem.fix(62,0.0)]
+  let exact = p.prepare_loads(sys.stiffness,bc,false)?
+  let approx = p.prepare_loads(sys.stiffness,bc,true)?
+  assert p.solve_load(approx,sys.load,1e-10,1).is_err()
+  let ref = sys.solve(bc)?
+  let full = p.solve_load(exact,sys.load,1e-10,100)?
+  let cg = p.solve_load(approx,sys.load,1e-10,100)?
+  assert full.solution.iterations == 0 && cg.solution.iterations > 1
+  for i in 0..<63 {
+    assert (ref.values[i]-full.solution.values[i]).abs() < 1e-9
+    assert (ref.values[i]-cg.solution.values[i]).abs() < 1e-8
+    assert (ref.reactions[i]-cg.solution.reactions[i]).abs() < 1e-8
+  }
+  Ok(())
+}
+
+@test fn nonsymmetric_projection_and_correction() -> Result[Unit,String] {
+  let n = 260
+  let mut rows: Array[Int] = []
+  let mut cols: Array[Int] = []
+  let mut entries: Array[F64] = []
+  for i in 0..<n {
+    rows = rows.push(i)
+    cols = cols.push(i)
+    entries = entries.push(2.0)
+    if i > 0 {
+      rows = rows.push(i)
+      cols = cols.push(i-1)
+      entries = entries.push(-1.0)
+    }
+  }
+  let a = sp.coo(n,n,rows,cols,entries)?
+  let load = Array.filled(n,1.0)
+  let sys = fem.System { stiffness: a, load: load }
+  let bc = [fem.fix(0,1.0)]
+  let mut prev = load
+  prev[0] = -400.0
+  let initial = it.general_solve_from(sys,bc,prev)?
+  assert initial.iterations == 0 && initial.used_guess && initial.values[0] == 1.0
+  // A one-entry correction in this bidiagonal system loses the BiCG shadow
+  // direction. The original right-hand side still converges.
+  let next = it.general_solve_from(sys,[fem.fix(0,1.1)],prev)?
+  assert next.iterations > 0 && !next.used_guess && next.relative_residual < 1e-9
+  assert (next.values[1]-1.05).abs() < 1e-8 && next.values[0] == 1.1
+  let bad = it.general_solve_from(sys,bc,Array.filled(n,1000.0))?
+  assert !bad.used_guess && bad.iterations > 0 && bad.relative_residual < 1e-9
+  let empty = fem.System { stiffness: a, load: Array.filled(n,0.0) }
+  let zero = it.general_solve_from(empty,[],prev)?
+  assert !zero.used_guess && zero.iterations == 0 && zero.values[1] == 0.0
+  assert it.general_solve_from(sys,bc,[]).is_err()
+  Ok(())
+}
+
+@test fn prepared_ac_sweep_in_input_order() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,12,10)?
+  let faces = b.exterior(m)?
+  let left = ac.Port { faces: b.on_plane(m,faces,0,0.0,0.0)?, conductance: 4.0, capacitance: 0.1 }
+  let right = ac.Port { faces: b.on_plane(m,faces,0,1.0,0.0)?, conductance: 3.0, capacitance: 0.2 }
+  let media = Array.filled(240,ac.Dielectric { sigma: 1.0, permittivity: 0.01 })
+  let op = ac.prepare_ac(m,media,left,right,1.0)?
+  let hz = [2.0,2.0,2.1,1.0]
+  let run = ac.ac_sweep(op,hz,true)?
+  let cold = ac.ac_sweep(op,hz,false)?
+  assert !run.used_guess[0] && run.used_guess[1] && run.iterations[1] == 0
+  assert run.response.frequency_hz[3] == 1.0 && run.iterations[0] > 0
+  for i in 0..<hz.len() {
+    assert !cold.used_guess[i] && run.relative_residual[i] < 1e-9
+    assert (run.response.real[i]-cold.response.real[i]).abs() < 1e-7
+    assert (run.response.imag[i]-cold.response.imag[i]).abs() < 1e-7
+  }
+  let f = ac.ac_at(op,2.0)?
+  assert (f.current_re*run.response.real[0]-f.current_im*run.response.imag[0]-1.0).abs() < 1e-9
+  assert ac.ac_sweep(op,[],true).is_err() && ac.ac_at(op,0.0).is_err()
+  Ok(())
+}
+
+@test fn scaled_free_residual_ignores_large_fixed_values() -> Result[Unit,String] {
+  let n = 257
+  let mut indices: Array[Int] = []
+  for i in 0..<n { indices = indices.push(i) }
+  let a = sp.coo(n,n,indices,indices,Array.filled(n,1.0))?
+  let sys = fem.System { stiffness: a, load: Array.filled(n,1.0) }
+  let r = it.general_solve_from(sys,[fem.fix(0,1e25)],Array.filled(n,0.9))?
+  assert r.used_guess && r.iterations == 1 && r.relative_residual < 1e-12
+  assert r.values[0] == 1e25 && (r.values[1]-1.0).abs() < 1e-12
+  let small = fem.System { stiffness: sp.from_dense(2,2,[1.0,2.0,0.0,1.0])?, load: [4.0,1.0] }
+  let direct = it.general_solve_from(small,[],[5.0,-2.0])?
+  assert direct.values[0] == 2.0 && !direct.used_guess && direct.iterations == 0
+  Ok(())
+}
+
+@test fn purely_capacitive_layer() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,2,2)?
+  let faces = b.exterior(m)?
+  let left = ac.Port { faces: b.on_plane(m,faces,0,0.0,0.0)?, conductance: 0.0, capacitance: 2.0 }
+  let right = ac.Port { faces: b.on_plane(m,faces,0,1.0,0.0)?, conductance: 0.0, capacitance: 2.0 }
+  let media = Array.filled(8,ac.Dielectric { sigma: 0.0, permittivity: 1.0 })
+  let z = ac.impedance(m,media,left,right,[1.0,1e4,1.0],2.0)?
+  for i in 0..<3 {
+    assert z.real[i].abs() < 1e-12
+    assert (6.283185307179586*z.frequency_hz[i]*z.imag[i]+1.0).abs() < 1e-10
+  }
+  Ok(())
+}

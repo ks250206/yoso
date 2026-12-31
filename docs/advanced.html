@@ -110,6 +110,7 @@ shiki --frontend stage0 run -- 1e-10</pre>
 </tbody></table>
 <p>初期濃度 1000 mol/m³ から 5 秒後の結果です。D を増やすと電場による内部移動も強くなります。この仮定と入力条件では左右の濃度差の符号が変わります。各ステップで両電極の電流和と総物質量を検査します。</p>
 <h2 id="eis">09　複素数 FEM と EIS 順解析</h2>
+<p><a href="sweep.html">v1.7 の周波数掃引</a>では、同じ試料の行列と前の周波数で求めた電位を再利用できます。</p>
 <p><code>harmonic(A,B,rhs,fixed)</code> は (A + iB)u = f を実数のブロック行列に展開します。実部の拘束番号は i、虚部は i + n です。実数化後 256 自由度以下は密行列の直接法、それ以上は BiCGSTAB を使います。周波数規約は exp(+iωt) です。</p>
 <p><a href="https://github.com/ks250206/yoso/blob/main/examples/eis/src/main.shiki">eis</a> は電極間に単位交流電圧を与え、空間分布を解いて総電流から端子インピーダンスを算出します。Dielectric は伝導率 S/m と誘電率 F/m。Port は単位面積当たりの微分コンダクタンスと二重層容量を持ちます。<code>linearized_port</code> で Butler–Volmer 式の指定過電圧における傾きを利用できます。</p>
 <pre>∇·[(σ + iωε)∇φ] = 0

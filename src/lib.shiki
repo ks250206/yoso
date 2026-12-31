@@ -12,12 +12,12 @@ pub import coupling.{Conductor, CellProblem, Electrothermal, electrothermal}
 pub import rheology.{Alloy, History, virgin, Response, update_material}
 pub import mechanics.{Stop, LoadStep, MechanicalState, Mechanics, unloaded, mechanical_step}
 pub import swelling.{Swelling, ChemoMechanical, swelling_step}
-pub import iterative.{general_solve, Iterative, sparse_solve, sparse_solve_from, chain_solve}
+pub import iterative.{general_solve, general_solve_from, GeneralResult, Iterative, sparse_solve, sparse_solve_from, chain_solve}
 pub import adapt.{Refinement, estimate_error, refine, adapt_mesh, Quadratic, p2}
 pub import axis.{axis_system, axis_pressure, axis_solid}
 pub import joint.{Pair, Contact, coulomb, contact_resistance}
 pub import finite.{Bulk, hyperelastic, Volume, powder_update, LargeStep, LargeState, reference_state, Deformed, finite_step}
-pub import frequency.{Phasor, harmonic, Dielectric, Port, FrequencyResponse, ACField, linearized_port, ac_field, impedance}
+pub import frequency.{Phasor, harmonic, Dielectric, Port, FrequencyResponse, ACField, ACOperator, ACSweep, prepare_ac, ac_at, ac_sweep, linearized_port, ac_field, impedance}
 pub import phase.{Phase, PhaseResult, allen_cahn, cahn_hilliard, fracture_phase, fracture_seeded, FractureOperator, prepare_fracture, solve_fracture}
 pub import device.{Device, DeviceState, DeviceResult, device_step}
 pub import highorder.{Lagrange, lagrange}
@@ -41,3 +41,4 @@ pub import reactive.{Reactor, SolutionState, Reaction, diffuse_seed, reactive_st
 pub import unilateral.{FractureLaw, Energy, Unilateral, unilateral_step}
 pub import battery.{Battery, BatteryState, BatteryControl, BatteryResult, battery_step, battery_until, transfer_battery}
 pub import loading.{LoadingPoint, LoadingCurve, LoadingPrediction, LoadingScore, read_loading, fit_loading, predict_loading, validate_loading}
+pub import prepared.{AssemblyPlan, prepare_assembly, reassemble, LoadPlan, prepare_loads, solve_load}

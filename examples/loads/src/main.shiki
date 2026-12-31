@@ -1,0 +1,39 @@
+import yoso as y
+
+// Current-controlled 1 mm layer. Load and reaction are per metre of depth.
+async fn main() -> Result[Unit,String] effects { Async, Console } {
+  let args = await Cli.args()?
+  let mode = args.get(0).unwrap_or("direct")
+  if mode != "direct" && mode != "ic0" && mode != "native" { return Err("expected direct, ic0 or native") }
+  let m = y.rectangle(0.001,0.001,16,10)?
+  let faces = y.exterior(m)?
+  let left = y.on_plane(m,faces,0,0.0,1e-12)?
+  let right = y.on_plane(m,faces,0,0.001,1e-12)?
+  let fixed = y.prescribe(left,1,0,0.0)?
+  let n = m.cells().len()
+  let a = y.assemble(m,Array.filled(n,0.1),Array.filled(n,0.0))?.stiffness
+  let plan = if mode == "native" { None } else { Some(y.prepare_loads(a,fixed,mode == "ic0")?) }
+  let points = m.vertices()
+  println("input_A_m2,voltage_V,reaction_A_m,iterations,relative_residual")
+  for step in -10..=10 {
+    let j = step.to_f64()
+    let mut load = Array.filled(points.len(),0.0)
+    for face in right {
+      for i in face.nodes { load[i] = load[i]+0.5*face.measure*j }
+    }
+    let result = match plan {
+      Some(op) => y.solve_load(op,load,1e-10,1000)?,
+      None => y.sparse_solve(y.System { stiffness: a, load: load },fixed,1e-10,1000,false)?,
+    }
+    let sol = result.solution
+    let mut reaction = 0.0
+    for bc in fixed { reaction += sol.reactions[bc.dof] }
+    for i in 0..<points.len() {
+      assert (sol.values[i]-points[i].x*j/0.1).abs() < 1e-9
+    }
+    assert (reaction+0.001*j).abs() < 1e-10
+    println(j.to_string()+","+sol.values[right[0].nodes[0]].to_string()+","+reaction.to_string()+","+
+      sol.iterations.to_string()+","+result.relative_residual.to_string())
+  }
+  Ok(())
+}

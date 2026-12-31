@@ -22,10 +22,11 @@ pub fn sparse_solve_from(sys: fem.System, fixed: Array[fem.Fixed], previous: Arr
 }
 
 // Scaled sum of squares avoids losing the residual on very small SI systems.
-fn norm(x: Array[F64]) -> F64 {
+pub fn norm(x: Array[F64]) -> F64 {
   let mut scale = 0.0
   let mut sum = 0.0
   for v in x {
+    if !v.is_finite() { return v.abs() }
     let a = v.abs()
     if a > scale {
       let r = scale/a
@@ -37,6 +38,33 @@ fn norm(x: Array[F64]) -> F64 {
     }
   }
   scale*sum.sqrt()
+}
+
+struct Correction {
+  base: Array[F64], source: Array[F64], target: F64, solve: Bool, warm: Bool,
+}
+
+// Work in the free subspace. Convert the tolerance for A d = b - A x0
+// so the stopping test is still relative to b, even for tiny corrections.
+fn correction(k: sp.CSR, rhs: Array[F64], scale: F64, fixed: Array[fem.Fixed],
+              previous: Array[F64], tol: F64) -> Correction {
+  if scale > 0.0 && previous.len() != 0 {
+    let mut guess = previous
+    for bc in fixed { guess[bc.dof] = 0.0 }
+    match sp.mul(k,guess) {
+      Ok(product) => {
+        let mut r = rhs
+        for i in 0..<rhs.len() { r[i] = rhs[i]-product[i] }
+        let relative = norm(r)/scale
+        if relative < 1.0 {
+          let target = if relative <= tol { tol } else { (tol/relative).min(0.9999999999999999) }
+          return Correction { base: guess, source: r, target: target, solve: relative > tol, warm: true }
+        }
+      },
+      Err(_) => {},
+    }
+  }
+  Correction { base: Array.filled(rhs.len(),0.0), source: rhs, target: tol, solve: scale > 0.0, warm: false }
 }
 
 fn solve_cg(sys: fem.System, fixed: Array[fem.Fixed], previous: Array[F64],
@@ -74,32 +102,13 @@ fn solve_cg(sys: fem.System, fixed: Array[fem.Fixed], previous: Array[F64],
   let k = sp.csr(n,n,a.offsets,a.columns,entries)?
   let scale = norm(rhs)
   if !scale.is_finite() { return Err("non-finite free RHS norm") }
-  let mut values = Array.filled(n,0.0)
-  let mut target = tol
-  let mut solve = scale > 0.0
-  let mut source = rhs
-  if solve && previous.len() != 0 {
-    let mut guess = previous
-    for bc in fixed { guess[bc.dof] = 0.0 }
-    // Discard an unusable guess (including overflow in A*x0).
-    match sp.mul(k,guess) {
-      Ok(product) => {
-        let mut r = rhs
-        for i in 0..<n { r[i] = rhs[i]-product[i] }
-        let relative = norm(r)/scale
-        if relative < 1.0 {
-          values = guess
-          source = r
-          if relative <= tol { solve = false }
-          else { target = (tol/relative).min(0.9999999999999999) }
-        }
-      },
-      Err(_) => {},
-    }
-  }
+  let start = correction(k,rhs,scale,fixed,previous,tol)
+  let mut values = start.base
+  let target = start.target
+  let source = start.source
   let mut ic = false
   let mut iterations = 0
-  if solve {
+  if start.solve {
     ic = true
     let sol = match sp.cg(k,source,target,limit,sp.Preconditioner.IC0) {
       Ok(v) => v,
@@ -152,6 +161,22 @@ pub fn chain_solve(diag: Array[F64], off: Array[F64], rhs: Array[F64]) -> Result
 
 /// Nonsymmetric CSR solve by pivoted dense LU on small systems, otherwise BiCGSTAB.
 pub fn general_solve(sys: fem.System, fixed: Array[fem.Fixed]) -> Result[Array[F64],String] {
+  Ok(general(sys,fixed,[])?.values)
+}
+
+/// Relative 2-norm of the row-scaled free residual. LU reports zero iterations.
+pub struct GeneralResult {
+  pub values: Array[F64], pub iterations: Int, pub relative_residual: F64, pub used_guess: Bool,
+}
+
+/// Warm-start BiCGSTAB above 256 DOFs. Dense LU ignores a validated guess.
+pub fn general_solve_from(sys: fem.System, fixed: Array[fem.Fixed], previous: Array[F64]) -> Result[GeneralResult,String] {
+  if previous.len() != sys.load.len() { return Err("initial solution size mismatch") }
+  general(sys,fixed,previous)
+}
+
+fn general(sys: fem.System, fixed: Array[fem.Fixed], previous: Array[F64]) -> Result[GeneralResult,String] {
+  for v in previous { if !v.is_finite() { return Err("non-finite initial solution") } }
   let a = sys.stiffness
   let n = a.rows
   if n < 1 || n != a.cols || n != sys.load.len() { return Err("invalid general system") }
@@ -163,6 +188,7 @@ pub fn general_solve(sys: fem.System, fixed: Array[fem.Fixed]) -> Result[Array[F
     x[c.dof] = c.value
   }
   let mut b = sys.load
+  for v in b { if !v.is_finite() { return Err("non-finite load") } }
   let mut offsets = [0]
   let mut cols: Array[Int] = []
   let mut data: Array[F64] = []
@@ -170,7 +196,7 @@ pub fn general_solve(sys: fem.System, fixed: Array[fem.Fixed]) -> Result[Array[F
     if locked[i] {
       cols = cols.push(i)
       data = data.push(1.0)
-      b[i] = x[i]
+      b[i] = 0.0
     } else {
       let mut scale = 0.0
       for p in a.offsets[i]..<a.offsets[i+1] {
@@ -189,22 +215,47 @@ pub fn general_solve(sys: fem.System, fixed: Array[fem.Fixed]) -> Result[Array[F
     offsets = offsets.push(cols.len())
   }
   let k = sp.csr(n,n,offsets,cols,data)?
+  scaled_general(k,b,fixed,previous)
+}
+
+// Internal entry for operators with precomputed row scaling and no remaining
+// constrained columns. The caller has validated all dimensions.
+pub fn scaled_general(k: sp.CSR, b: Array[F64], fixed: Array[fem.Fixed], previous: Array[F64]) -> Result[GeneralResult,String] {
+  let n = k.rows
+  let mut x = Array.filled(n,0.0)
+  let scale = norm(b)
+  if !scale.is_finite() { return Err("non-finite scaled load") }
+  let mut iterations = 0
+  let mut warm = false
   if n <= 256 {
     let mut dense = Array.filled(n*n,0.0)
     for i in 0..<n {
-      for j in offsets[i]..<offsets[i+1] { dense[n*i+cols[j]] = data[j] }
+      for j in k.offsets[i]..<k.offsets[i+1] { dense[n*i+k.columns[j]] = k.values[j] }
     }
     x = la.solve(la.from_flat(n,n,dense)?,b)?
   } else {
-    x = sp.bicgstab(k,b,1e-10,10000,sp.Preconditioner.Identity)?.x
+    let start = correction(k,b,scale,fixed,previous,1e-10)
+    x = start.base
+    warm = start.warm
+    if start.solve {
+      let sol = match sp.bicgstab(k,start.source,start.target,10000,sp.Preconditioner.Identity) {
+        Ok(v) => v,
+        Err(message) => {
+          // A correction can break down even when the original problem converges.
+          if !warm { return Err(message) }
+          warm = false
+          x = Array.filled(n,0.0)
+          sp.bicgstab(k,b,1e-10,10000,sp.Preconditioner.Identity)?
+        },
+      }
+      iterations = sol.iterations
+      for i in 0..<n { x[i] = x[i]+sol.x[i] }
+    }
   }
-  let product = sp.mul(k,x)?
-  let mut scale = 0.0
-  let mut err = 0.0
-  for i in 0..<n {
-    scale = scale.max(b[i].abs())
-    err = err.max((b[i]-product[i]).abs())
-  }
-  if !(err <= 1e-7*scale.max(1e-290)) { return Err("linear solve residual too large") }
-  Ok(x)
+  let mut r = sp.mul(k,x)?
+  for i in 0..<n { r[i] = b[i]-r[i] }
+  let rel = if scale == 0.0 { norm(r) } else { norm(r)/scale }
+  if !(rel <= 1e-9) { return Err("linear solve residual too large") }
+  for c in fixed { x[c.dof] = c.value }
+  Ok(GeneralResult { values: x, iterations: iterations, relative_residual: rel, used_guess: warm })
 }
