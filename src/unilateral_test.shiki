@@ -1,0 +1,65 @@
+import unilateral as un
+import mechanics as me
+import crack
+import rheology as rh
+import solid
+import fem
+import nonlinear as nl
+
+fn elastic() -> rh.Alloy {
+  let mat = solid.Material { young: 100.0, poisson: 0.0, free_strain: 0.0 }
+  rh.Alloy { elastic: mat, yield_stress: 1e6, hardening: 0.0, reference: 1.0, rate: 0.0, exponent: 1.0 }
+}
+
+fn energy_error(steps: Int) -> Result[F64,String] {
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  let law = un.FractureLaw { gc: 1.0, length: 0.25, residual: 0.01, faces: [] }
+  let mut state = me.unloaded(m)
+  let mut crack_state = crack.CrackState { damage: Array.filled(4,0.0), history: [0.0,0.0] }
+  let mut work = 0.0
+  let mut previous = 0.0
+  let mut sum = 0.0
+  let dx = 0.1/steps.to_f64()
+  for i in 1..=steps {
+    let mut fixed: Array[fem.Fixed] = []
+    let pts = m.vertices()
+    for k in 0..<4 { fixed = fixed.push(fem.fix(2*k,dx*i.to_f64()*pts[k].x)).push(fem.fix(2*k+1,0.0)) }
+    let load = me.LoadStep { domain: m, materials: [elastic(),elastic()], fixed: fixed,
+                            forces: Array.filled(8,0.0), stops: [], dt: 1.0 }
+    let r = un.unilateral_step(load,law,state,crack_state,nl.tolerance(),1.0,nl.tolerance())?
+    let reactions = r.mechanics.solid.reactions
+    let force = reactions[2]+reactions[6]
+    work += 0.5*dx*(force+previous)
+    previous = force
+    state = r.mechanics.state
+    crack_state = r.fracture
+    sum = r.energy.stored+r.energy.surface
+  }
+  assert (crack_state.damage[0]-0.99/4.99).abs() < 1e-9
+  assert (sum-(0.005+0.495*4.0/4.99)).abs() < 1e-9
+  Ok((sum-work).abs()/sum)
+}
+
+@test fn fracture_work_converges() -> Result[Unit,String] {
+  let coarse = energy_error(16)?
+  let fine = energy_error(64)?
+  assert fine < 5e-5 && coarse > 14.0*fine
+  Ok(())
+}
+
+@test fn compressed_damaged_body_recovers_bulk() -> Result[Unit,String] {
+  let m = fem.cuboid(1.0,1.0,1.0,1,1,1)?
+  let pts = m.vertices()
+  let mut bc: Array[fem.Fixed] = []
+  for i in 0..<8 {
+    let p = pts[i].to_array()
+    for j in 0..<3 { bc = bc.push(fem.fix(3*i+j,-0.01*p[j])) }
+  }
+  let load = me.LoadStep { domain: m, materials: Array.filled(6,elastic()), fixed: bc, forces: Array.filled(24,0.0), stops: [], dt: 1.0 }
+  let law = un.FractureLaw { gc: 1.0, length: 0.25, residual: 0.01, faces: [] }
+  let old = crack.CrackState { damage: Array.filled(8,0.8), history: Array.filled(6,0.0) }
+  let r = un.unilateral_step(load,law,me.unloaded(m),old,nl.tolerance(),1.0,nl.tolerance())?
+  assert (r.mechanics.solid.stress[0].mean+1.0).abs() < 1e-10
+  assert (r.energy.stored-0.015).abs() < 1e-10 && r.fracture.damage[0] == 0.8
+  Ok(())
+}

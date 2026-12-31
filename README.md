@@ -1,8 +1,8 @@
 # yoso（要素）
 
-純 Shiki の汎用有限要素ライブラリ v1.3.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
+純 Shiki の汎用有限要素ライブラリ v1.4.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
 
-[v1.0 ガイド](https://ks250206.github.io/yoso/v1.html) · [公開 API 検索](https://ks250206.github.io/yoso/api.html) · [ブラウザで電気・熱解析](https://ks250206.github.io/yoso/bench.html) · [v0.5–0.7 の実践ガイドと Li 電析ビューア](https://ks250206.github.io/yoso/research.html) · [v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
+[v1.1–1.4 圧密から Li 電析・変形・破壊まで](https://ks250206.github.io/yoso/coupled.html) · [v1.0 ガイド](https://ks250206.github.io/yoso/v1.html) · [公開 API 検索](https://ks250206.github.io/yoso/api.html) · [ブラウザで電気・熱解析](https://ks250206.github.io/yoso/bench.html) · [v0.5–0.7 の実践ガイドと Li 電析ビューア](https://ks250206.github.io/yoso/research.html) · [v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
 
 | 例題 | 学べること | 検証量 |
 | --- | --- | --- |
@@ -11,6 +11,8 @@
 | [tooling](examples/tooling/src/main.shiki) | 有限変形粉体塑性 | 圧縮・除荷と硬化 |
 | [interface](examples/interface/src/main.shiki) | 大滑り接触と混合モード剥離 | 接触反力と損傷履歴 |
 | [reactor](examples/reactor/src/main.shiki) | 多成分輸送と電析 | 電荷と物質収支 |
+| [electrofracture](examples/electrofracture/src/main.shiki) | 電析と弾塑性・破壊 | 塑性・クリープ・損傷と収支 |
+| [closure](examples/closure/src/main.shiki) | 亀裂閉口 | 開口量とエネルギー |
 | [bench](examples/bench/src/main.shiki) | 電極と材料配置の編集 | 電流集中とジュール発熱 |
 | [fracture3d](examples/fracture3d/src/main.shiki) | 四面体の AT2 破壊 | 主ひずみと損傷 |
 | [cycling](examples/cycling/src/main.shiki) | 電析と破壊の双方向連成 | 電荷・Li 収支と損傷 |
@@ -73,6 +75,21 @@ fn main() -> Result[Unit, String] effects { Console } {
 }
 ```
 
+## v1.1–1.4 の連成解析
+
+[実践ガイドと CSV](https://ks250206.github.io/yoso/coupled.html) に 10 項目の適用条件と数値例をまとめました。リポジトリ直下で次を実行します。
+
+```sh
+(cd examples/electrofracture && shiki --frontend stage0 run) > cell.csv
+(cd examples/meshes && shiki --frontend stage0 run -- fine) > fine.csv
+```
+
+- v1.1 の refine_model は領域・境界タグを保持し、細分後の節点場と要素履歴を移せます。境界条件・荷重・接触積分は再設定します。自動時間刻みは荷重の不連続点で区切ります。
+- v1.2 の press_step は有限変形の修正 Cam Clay または簡略 Drucker–Prager Cap、大滑り・混合モード剥離を扱います。数値微分の接線と面の全探索を使い、投影は面内に限定します。
+- v1.3 の reactive_step は多成分輸送と電極反応を連成します。析出種は陽イオン 1 種です。核生成位置と閾値を指定します。
+- v1.4 の battery_step は微小ひずみ J2 塑性、Norton クリープ、圧縮時に体積剛性を保つ AT2 損傷を輸送・電析と反復します。electrofracture では圧密から物性を一方向に渡します。BatteryState はファイル保存対象外です。
+- [電気・熱](scripts/compare_fem.py)と[初期亀裂](scripts/compare_crack.py)は scikit-fem 11 と照合します。時刻歴全体は未照合です。meshes の損傷増分は 6 分割から 24 分割で約 20% 変わり、まだ収束していません。
+
 ## v1.0 の使い方と互換性
 
 - [bench](https://ks250206.github.io/yoso/bench.html) で材料配置と電極幅を編集し、電流密度・温度を確認できます。保存した条件は examples/bench の CLI でも読めます。ローカルで Web 版をビルドするにはリポジトリ直下で `bash scripts/build-panel.sh` を実行します。Shiki の公式 Linux 配布物を使用してください。
@@ -83,18 +100,16 @@ fn main() -> Result[Unit, String] effects { Console } {
 
 | モジュール | 主な API |
 | --- | --- |
-| [adaptive_device](examples/adaptive_device/src/main.shiki) | 四場連成の自動時間刻み | 局所誤差と物質収支 |
-| [meshes](examples/meshes/src/main.shiki) | 電析・損傷の収束調査 | 分割数と刻み幅への依存性 |
-| [tooling](examples/tooling/src/main.shiki) | 有限変形粉体塑性 | 圧縮・除荷と硬化 |
-| [interface](examples/interface/src/main.shiki) | 大滑り接触と混合モード剥離 | 接触反力と損傷履歴 |
-| [reactor](examples/reactor/src/main.shiki) | 多成分輸送と電析 | 電荷と物質収支 |
-| [bench](examples/bench/src/main.shiki) | 電極と材料配置の編集 | 電流集中とジュール発熱 |
+| [transfer](src/transfer.shiki) | refine_model, inherit_cells, prolong, transfer_mechanics, transfer_cycle |
+| [timeloop](src/timeloop.shiki) | evolve, cycle_until, device_until |
+| [powder](src/powder.shiki) / [tooling](src/tooling.shiki) | Powder, powder_element, Press, unpressed, press_step |
+| [mixed](src/mixed.shiki) | Interface, intact, interact |
+| [reactive](src/reactive.shiki) | Reactor, diffuse_seed, reactive_step |
+| [unilateral](src/unilateral.shiki) | FractureLaw, unilateral_step, Energy |
+| [battery](src/battery.shiki) | Battery, battery_step, battery_until, transfer_battery |
 | [checkpoint](src/checkpoint.shiki) | save_cycle, restore_cycle |
 | [cycling](src/cycling.shiki) | CycleModel, CycleState, inventory, cycle_step |
 | [bench](src/bench.shiki) | read_panel, write_panel, solve_panel |
-| [fracture3d](examples/fracture3d/src/main.shiki) | 四面体の AT2 破壊 | 主ひずみと損傷 |
-| [cycling](examples/cycling/src/main.shiki) | 電析と破壊の双方向連成 | 電荷・Li 収支と損傷 |
-| [restart](examples/restart/src/main.shiki) | 解析の保存と再開 | 連続実行との一致 |
 | [study](src/study.shiki) / [weak](src/weak.shiki) | integrate_time, sweep_grid, identify, weak_form, error_norms, convergence_rate |
 | [cap](src/cap.shiki) / [sliding](src/sliding.shiki) | cam_clay, slide |
 | [electrolyte](src/electrolyte.shiki) | pnp_step, activity_rate |

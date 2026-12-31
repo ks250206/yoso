@@ -1,0 +1,115 @@
+import reactive
+import unilateral as un
+import mechanics as me
+import crack
+import transport
+import rheology as rh
+import nonlinear as nl
+import study
+import solid
+import transfer
+import timeloop as tl
+
+pub struct Battery {
+  pub load: me.LoadStep, pub fracture: un.FractureLaw, pub chemistry: reactive.Reactor,
+  pub reference: Array[F64], pub expansion: Array[F64], pub stress_scale: F64,
+}
+pub struct BatteryState {
+  pub mechanics: me.MechanicalState, pub fracture: crack.CrackState, pub solution: reactive.SolutionState,
+  pub mean: Array[F64], pub time: F64, pub charge: F64,
+}
+pub struct BatteryControl {
+  pub transport: nl.Tolerance, pub force: nl.Tolerance, pub damage: nl.Tolerance, pub outer: nl.Tolerance,
+  pub ion_relax: F64, pub outer_relax: F64,
+}
+pub struct BatteryResult {
+  pub state: BatteryState, pub reaction: reactive.Reaction, pub fracture: un.Unilateral, pub feedback: nl.Coupled,
+}
+
+struct Trial { state: BatteryState, reaction: reactive.Reaction, fracture: un.Unilateral }
+
+fn trial(a: Battery, s: BatteryState, bias: F64, dt: F64, ctrl: BatteryControl, x: Array[F64]) -> Result[Trial,String] {
+  let load = a.load
+  let m = load.domain
+  let n = m.vertices().len()
+  let mut mean = s.mean
+  let mut damage = s.fracture.damage
+  for i in 0..<n {
+    mean[i] = x[i]*a.stress_scale
+    damage[i] = x[n+i]
+  }
+  let r = reactive.reactive_step(m,a.chemistry,s.solution,mean,damage,bias,dt,ctrl.ion_relax,ctrl.transport)?
+  let cells = m.cells()
+  let mut mats = load.materials
+  for j in 0..<cells.len() {
+    let e = cells[j]
+    let law = mats[j]
+    let mut strain = law.elastic.free_strain
+    for i in e.nodes { strain += a.expansion[j]*(r.state.metal[i]-a.reference[i])/e.nodes.len().to_f64() }
+    let mat = solid.Material { young: law.elastic.young, poisson: law.elastic.poisson, free_strain: strain }
+    mats[j] = rh.Alloy { elastic: mat, yield_stress: law.yield_stress, hardening: law.hardening,
+                         reference: law.reference, rate: law.rate, exponent: law.exponent }
+  }
+  let step = me.LoadStep { domain: m, materials: mats, forces: load.forces, fixed: load.fixed, stops: load.stops, dt: dt }
+  let result = un.unilateral_step(step,a.fracture,s.mechanics,s.fracture,ctrl.force,1.0,ctrl.damage)?
+  let stress = transport.mean_stress(m,result.mechanics.solid.stress)?
+  let next = BatteryState { mechanics: result.mechanics.state, fracture: result.fracture, solution: r.state,
+                            mean: stress, time: s.time+dt, charge: s.charge+r.charge }
+  if !next.charge.is_finite() { return Err("charge overflow") }
+  Ok(Trial { state: next, reaction: r, fracture: result })
+}
+
+fn feedback(a: Battery, s: BatteryState) -> Array[F64] {
+  let mut out: Array[F64] = []
+  for v in s.mean { out = out.push(v/a.stress_scale) }
+  for v in s.fracture.damage { out = out.push(v) }
+  out
+}
+
+fn update(a: Battery, s: BatteryState, bias: F64, dt: F64, ctrl: BatteryControl, x: Array[F64]) -> Result[Array[F64],String] {
+  let r = trial(a,s,bias,dt,ctrl,x)?
+  Ok(feedback(a,r.state))
+}
+
+/// Iterate stress-driven PNP and plating with eigenstrain, J2, Norton
+/// and irreversible AT2. Only the final trial commits plastic and creep history.
+pub fn battery_step(a: Battery, old: BatteryState, bias: F64, dt: F64, ctrl: BatteryControl) -> Result[BatteryResult,String] {
+  let n = a.load.domain.vertices().len()
+  let count = a.load.domain.cells().len()
+  if a.reference.len() != n || a.expansion.len() != count || a.load.materials.len() != count ||
+     old.mean.len() != n || old.fracture.damage.len() != n ||
+     !(a.stress_scale > 0.0 && a.stress_scale.is_finite() && old.time >= 0.0 && old.time+dt > old.time && (old.time+dt).is_finite()) {
+    return Err("invalid battery model or time")
+  }
+  for u in a.reference { if !(u >= 0.0 && u <= 1.0) { return Err("invalid stress-free fraction") } }
+  let f = fn(x: Array[F64]) { update(a,old,bias,dt,ctrl,x) }
+  let fp = nl.couple(feedback(a,old),ctrl.outer_relax,ctrl.outer,f)?
+  let end = trial(a,old,bias,dt,ctrl,fp.values)?
+  Ok(BatteryResult { state: end.state, reaction: end.reaction, fracture: end.fracture, feedback: fp })
+}
+
+pub fn battery_until(a: Battery, s: BatteryState, bias: F64, end: F64, opt: study.TimeControl,
+                     ctrl: BatteryControl) -> Result[tl.Evolution[BatteryState],String] {
+  let f = fn(x: BatteryState,t: F64,h: F64) -> Result[BatteryState,String] {
+    Ok(battery_step(a,x,bias,h,ctrl)?.state)
+  }
+  let obs = fn(x: BatteryState) {
+    let mut v = feedback(a,x)
+    for u in x.solution.metal { v = v.push(u) }
+    for c in x.solution.ions { for z in c { v = v.push(z/a.chemistry.reference) } }
+    for h in x.mechanics.history { v = v.push(h.equivalent_plastic).push(h.equivalent_creep) }
+    v
+  }
+  tl.evolve(s,s.time,end,opt,f,obs)
+}
+
+/// Prolong fields after acceptance. Rebuild load and surface quadrature on the new mesh.
+pub fn transfer_battery(r: transfer.Transfer, s: BatteryState) -> Result[BatteryState,String] {
+  let mut ions: Array[Array[F64]] = []
+  for c in s.solution.ions { ions = ions.push(transfer.prolong(r,c,1)?) }
+  let phase = reactive.SolutionState { metal: transfer.prolong(r,s.solution.metal,1)?, ions: ions }
+  let fracture = crack.CrackState { damage: transfer.prolong(r,s.fracture.damage,1)?,
+                                    history: transfer.inherit_cells(r,s.fracture.history)? }
+  Ok(BatteryState { mechanics: transfer.transfer_mechanics(r,s.mechanics)?, fracture: fracture, solution: phase,
+                    mean: transfer.prolong(r,s.mean,1)?, time: s.time, charge: s.charge })
+}

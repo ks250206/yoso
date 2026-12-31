@@ -1,0 +1,90 @@
+import yoso as y
+
+// A sequential preparation step. Pressure and density are transferred as
+// effective properties; the electrochemical calculation uses reference geometry.
+fn prepare(m: y.Mesh) -> Result[(Array[F64],F64),String] {
+  let law = y.CamClay { bulk: 1e9, shear: 4e8, slope: 1.2, hardening: 1e8 }
+  let powder = y.Powder { law: law, density: 0.6, initial: 1e7, join: 6e6, cohesion: 2e6 }
+  let pts = m.vertices()
+  let mut bc: Array[y.Fixed] = []
+  for i in 0..<pts.len() {
+    bc = bc.push(y.fix(2*i,0.0))
+    if i < 3 || i >= 6 { bc = bc.push(y.fix(2*i+1,-0.02*pts[i].y)) }
+  }
+  let a = y.Press { domain: m, materials: Array.filled(m.cells().len(),powder), interfaces: [],
+                    forces: Array.filled(2*pts.len(),0.0), fixed: bc }
+  let press = y.press_step(a,y.unpressed(a,false),1e-14,y.tolerance())?
+  let mut pressure = 0.0
+  for i in 6..<9 { pressure -= press.root.reactions[2*i+1]/2e-8 }
+  let mut diffusion: Array[F64] = []
+  for e in press.cells {
+    assert e.point.state.plastic > 0.0 && e.density > 0.6
+    diffusion = diffusion.push(1e-14*(e.density/0.6).pow(2.0))
+  }
+  assert pressure > 0.0
+  Ok((diffusion,pressure))
+}
+
+// A series contact with area resistance proportional to 1 / pressure.
+fn voltage_step(model: y.Battery, old: y.BatteryState, applied: F64, pressure: F64,
+                ctrl: y.BatteryControl) -> Result[y.BatteryResult,String] {
+  let area_resistance = 2e-6*1e7/pressure
+  let mut v = applied
+  for _ in 0..<12 {
+    let r = y.battery_step(model,old,v,0.001,ctrl)?
+    let drop = area_resistance*r.reaction.charge/(0.001*2e-8)
+    if (v+drop-applied).abs() < 1e-8 { return Ok(r) }
+    v = applied-drop
+  }
+  Err("contact drop did not converge")
+}
+
+// Scaled two-ion verification problem; constants are synthetic.
+// Plane strain with lateral restraint, a free top and a seeded interphase.
+fn main() -> Result[Unit,String] effects { Console } {
+  let m = y.rectangle(2e-8,2e-8,2,2)?
+  let n = m.vertices().len()
+  let count = m.cells().len()
+  let zero = Array.filled(n,0.0)
+  let c = Array.filled(n,10000.0)
+  let (diffusion,pressure) = prepare(m)?
+  let plus = y.Ion { charge: 1.0, diffusion: diffusion, log_gamma: zero, rates: zero }
+  let minus = y.Ion { charge: -1.0, diffusion: Array.filled(count,2e-14), log_gamma: zero, rates: zero }
+  let bath = y.Electrolyte { ions: [plus,minus], sites: 0.0, voltage: [y.fix(6,0.0),y.fix(7,0.0),y.fix(8,0.0)],
+                             permittivity: Array.filled(count,0.1), background: zero, temperature: 300.0 }
+  let kinetics = y.Kinetics { exchange: 100.0, alpha: 0.5, electrons: 1, activation: 0.0, reference: 300.0 }
+  let cell = y.Reactor { bath: bath, active: 0, omega: [5e-6,0.0], law: kinetics, reference: 10000.0, volume: 1.3e-5,
+    width: 2e-8, gradient: Array.filled(count,y.isotropic(1e-10)), barrier: 1e6, nuclei: zero, threshold: 0.015, gain: 1.0 }
+  let metal = [0.8,0.8,0.8,0.35,0.45,0.35,0.1,0.1,0.1]
+  let mat = y.Material { young: 5e9, poisson: 0.3, free_strain: 0.0 }
+  let alloy = y.Alloy { elastic: mat, yield_stress: 1e5, hardening: 1e8, reference: 2e5, rate: 0.001, exponent: 2.0 }
+  let mut bc = [y.fix(1,0.0),y.fix(3,0.0),y.fix(5,0.0)]
+  for i in 0..<n { bc = bc.push(y.fix(2*i,0.0)) }
+  let load = y.LoadStep { domain: m, materials: Array.filled(count,alloy), forces: Array.filled(n*2,0.0),
+                          fixed: bc, stops: [], dt: 0.001 }
+  let law = y.FractureLaw { gc: 1e-4, length: 1e-8, residual: 0.001, faces: [] }
+  let model = y.Battery { load: load, fracture: law, chemistry: cell, reference: metal,
+                           expansion: Array.filled(count,0.1), stress_scale: 1e6 }
+  let tol = y.Tolerance { absolute: 1e-7, relative: 1e-6, limit: 50 }
+  let ctrl = y.BatteryControl { transport: tol, force: y.tolerance(), damage: tol, outer: tol, ion_relax: 0.8, outer_relax: 1.0 }
+  let initial = y.BatteryState { mechanics: y.unloaded(m), mean: zero, time: 0.0, charge: 0.0,
+    fracture: y.CrackState { damage: zero, history: Array.filled(count,0.0) },
+    solution: y.SolutionState { metal: metal, ions: [c,c] } }
+  let mut s = initial
+  println("time_s,charge_C_m,plastic,creep,damage,mean_Pa,iterations,pressure_Pa")
+  for i in 0..<4 {
+    let bias = if i < 3 { -0.04 } else { 0.04 }
+    let r = voltage_step(model,s,bias,pressure,ctrl)?
+    assert r.reaction.charge*bias > 0.0 && r.state.fracture.damage[4] >= s.fracture.damage[4]
+    for defect in r.reaction.defect { assert defect.abs() < 1e-8*y.integral(m,c)? }
+    s = r.state
+    let h = s.mechanics.history[0]
+    println(s.time.to_string()+","+s.charge.to_string()+","+h.equivalent_plastic.to_string()+","+
+      h.equivalent_creep.to_string()+","+s.fracture.damage[4].to_string()+","+s.mean[4].to_string()+","+r.feedback.iterations.to_string()+","+pressure.to_string())
+  }
+  assert s.mechanics.history[0].equivalent_plastic > 0.0 && s.mechanics.history[0].equivalent_creep > 0.0
+  let opt = y.TimeControl { initial: 0.001, minimum: 1e-6, maximum: 0.001, absolute: 0.001, relative: 0.01, attempts: 50 }
+  let path = y.battery_until(model,initial,-0.04,0.001,opt,ctrl)?
+  assert path.state.charge < 0.0 && path.state.time == 0.001
+  Ok(())
+}

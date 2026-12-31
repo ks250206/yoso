@@ -18,6 +18,30 @@
     "description": ""
   },
   {
+    "name": "Battery",
+    "source": "battery",
+    "signature": "pub struct Battery { pub load: me.LoadStep, pub fracture: un.FractureLaw, pub chemistry: reactive.Reactor, pub reference: Array[F64], pub expansion: Array[F64], pub stress_scale: F64, }",
+    "description": ""
+  },
+  {
+    "name": "BatteryControl",
+    "source": "battery",
+    "signature": "pub struct BatteryControl { pub transport: nl.Tolerance, pub force: nl.Tolerance, pub damage: nl.Tolerance, pub outer: nl.Tolerance, pub ion_relax: F64, pub outer_relax: F64, }",
+    "description": ""
+  },
+  {
+    "name": "BatteryResult",
+    "source": "battery",
+    "signature": "pub struct BatteryResult { pub state: BatteryState, pub reaction: reactive.Reaction, pub fracture: un.Unilateral, pub feedback: nl.Coupled, }",
+    "description": ""
+  },
+  {
+    "name": "BatteryState",
+    "source": "battery",
+    "signature": "pub struct BatteryState { pub mechanics: me.MechanicalState, pub fracture: crack.CrackState, pub solution: reactive.SolutionState, pub mean: Array[F64], pub time: F64, pub charge: F64, }",
+    "description": ""
+  },
+  {
     "name": "Bond",
     "source": "sliding",
     "signature": "pub struct Bond { pub damage: F64, pub shear: F64 }",
@@ -180,6 +204,12 @@
     "description": "P1 basis gradients in local node order. Measure is area or volume."
   },
   {
+    "name": "Energy",
+    "source": "unilateral",
+    "signature": "pub struct Energy { pub stored: F64, pub surface: F64, pub contact: F64 }",
+    "description": ""
+  },
+  {
     "name": "ErrorNorms",
     "source": "weak",
     "signature": "pub struct ErrorNorms { pub l2: F64, pub h1_semi: F64, pub node_max: F64 }",
@@ -219,6 +249,12 @@
     "name": "Fixed",
     "source": "fem",
     "signature": "pub struct Fixed { pub dof: Int, pub value: F64 }",
+    "description": ""
+  },
+  {
+    "name": "FractureLaw",
+    "source": "unilateral",
+    "signature": "pub struct FractureLaw { pub gc: F64, pub length: F64, pub residual: F64, pub faces: Array[joint.Pair], }",
     "description": ""
   },
   {
@@ -624,6 +660,12 @@
     "description": ""
   },
   {
+    "name": "Unilateral",
+    "source": "unilateral",
+    "signature": "pub struct Unilateral { pub mechanics: mech.Mechanics, pub fracture: crack.CrackState, pub energy: Energy, pub feedback: nl.Coupled, }",
+    "description": ""
+  },
+  {
     "name": "Vector",
     "source": "exchange",
     "signature": "pub struct Vector { pub name: String, pub data: Array[g.Vec3] }",
@@ -706,6 +748,18 @@
     "source": "axis",
     "signature": "pub fn axis_system(m: fem.Mesh, k: Array[F64], f: Array[F64]) -> Result[fem.System,String]",
     "description": "Rotated r-z section: x = radius, y = axial coordinate."
+  },
+  {
+    "name": "battery_step",
+    "source": "battery",
+    "signature": "pub fn battery_step(a: Battery, old: BatteryState, bias: F64, dt: F64, ctrl: BatteryControl) -> Result[BatteryResult,String]",
+    "description": "Iterate stress-driven PNP and plating with eigenstrain, J2, Norton\nand irreversible AT2. Only the final trial commits plastic and creep history."
+  },
+  {
+    "name": "battery_until",
+    "source": "battery",
+    "signature": "pub fn battery_until(a: Battery, s: BatteryState, bias: F64, end: F64, opt: study.TimeControl, ctrl: BatteryControl) -> Result[tl.Evolution[BatteryState],String]",
+    "description": ""
   },
   {
     "name": "butler_volmer",
@@ -1206,6 +1260,12 @@
     "description": ""
   },
   {
+    "name": "transfer_battery",
+    "source": "battery",
+    "signature": "pub fn transfer_battery(r: transfer.Transfer, s: BatteryState) -> Result[BatteryState,String]",
+    "description": "Prolong fields after acceptance. Rebuild load and surface quadrature on the new mesh."
+  },
+  {
     "name": "transfer_cycle",
     "source": "transfer",
     "signature": "pub fn transfer_cycle(r: Transfer, s: cycling.CycleState) -> Result[cycling.CycleState,String]",
@@ -1216,6 +1276,12 @@
     "source": "transfer",
     "signature": "pub fn transfer_mechanics(r: Transfer, s: mechanics.MechanicalState) -> Result[mechanics.MechanicalState,String]",
     "description": ""
+  },
+  {
+    "name": "unilateral_step",
+    "source": "unilateral",
+    "signature": "pub fn unilateral_step(step: mech.LoadStep, a: FractureLaw, old: mech.MechanicalState, initial: crack.CrackState, tol: nl.Tolerance, relax: F64, outer: nl.Tolerance) -> Result[Unilateral,String]",
+    "description": "AT2 with a volumetric/deviatoric split, effective-stress plasticity and\ncreep. Optional frictionless penalty pairs represent explicit crack faces."
   },
   {
     "name": "unloaded",

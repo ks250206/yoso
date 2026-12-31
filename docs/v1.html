@@ -54,6 +54,6 @@ let restored = y.restore_cycle(m,model,text)?
 let next = y.cycle_step(m,model,restored,bias,dt,1.0,etol,mtol,outer)?</pre>
 <p>YOSO-CYCLE-1 形式には、時刻、累積電荷、金属相分率、イオン濃度、電位、損傷、引張履歴を記録します。読み込み時には座標、要素の接続順、物性、荷重と境界条件などのモデル情報を照合します。将来の電圧履歴と刻み幅は呼び出し側で管理してください。</p>
 <h3>互換性と再現性</h3>
-<p>v0.7 の公開宣言 168 件を維持し、v1.0 では <a href="api.html">180 件の公開宣言</a>を収録しました。CI で v1.0 の関数・構造体・メソッド宣言を照合します。数値については 28 例を実行し、このガイドと v0.5–0.7 ガイドの 11 個の CSV を相対許容差 10⁻⁷、絶対許容差 10⁻¹⁰ で回帰検査します。</p>
-<footer><a href="./">全例題へ</a>　·　<a href="research.html">一方向連成と多相組織</a>　·　<a href="advanced.html#eis">EIS 順解析と Zairyo</a></footer>
+<p>v0.7 の公開宣言 168 件を維持し、v1.0 では <a href="api.html">180 件の公開宣言</a>を収録しました。CI で v1.0 の関数・構造体・メソッド宣言を照合します。v1.0 公開時には 28 例を実行し、このガイドと v0.5–0.7 ガイドの 11 個の CSV を相対許容差 10⁻⁷、絶対許容差 10⁻¹⁰ で回帰検査しました。</p>
+<footer><a href="coupled.html">v1.1–1.4 の連成と検証</a>　·　<a href="./">全例題へ</a>　·　<a href="research.html">一方向連成と多相組織</a>　·　<a href="advanced.html#eis">EIS 順解析と Zairyo</a></footer>
 </main></html>

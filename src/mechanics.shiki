@@ -1,3 +1,4 @@
+import joint
 import fem
 import solid
 import rheology as r
@@ -43,7 +44,26 @@ fn columns(e: fem.Element, d: Int) -> Array[Array[F64]] {
   b
 }
 
-fn local(e: fem.Element, d: Int, a: r.Alloy, old: r.History, x: Array[F64], dt: F64) -> Result[(forms.LocalForm,r.Response),String] {
+// Effective-stress J2/Norton return, followed by a volumetric/deviatoric
+// energy split. The compressive bulk modulus remains intact on closure.
+fn split_stress(raw: r.Response, a: r.Alloy, factor: F64) -> r.Response {
+  if factor == 1.0 { return raw }
+  let bulk = a.elastic.young/(3.0*(1.0-2.0*a.elastic.poisson))
+  let extra = if raw.stress.mean < 0.0 { 1.0-factor } else { 0.0 }
+  let mut stress = raw.mandel
+  let mut tangent = raw.tangent
+  for i in 0..<6 {
+    stress[i] = factor*stress[i]+(if i < 3 { extra*raw.stress.mean } else { 0.0 })
+    for j in 0..<6 {
+      tangent[6*i+j] = factor*tangent[6*i+j]+(if i < 3 && j < 3 { extra*bulk } else { 0.0 })
+    }
+  }
+  let t = solid.Stress { xx: stress[0], yy: stress[1], zz: stress[2], xy: stress[3]/2.0.sqrt(),
+    yz: stress[4]/2.0.sqrt(), xz: stress[5]/2.0.sqrt(), mean: (factor+extra)*raw.stress.mean, mises: factor*raw.stress.mises }
+  r.Response { stress: t, history: raw.history, mandel: stress, tangent: tangent }
+}
+
+fn local(e: fem.Element, d: Int, a: r.Alloy, old: r.History, x: Array[F64], dt: F64, factor: F64) -> Result[(forms.LocalForm,r.Response),String] {
   let b = columns(e,d)
   let n = b.len()
   let mut dofs: Array[Int] = []
@@ -55,7 +75,7 @@ fn local(e: fem.Element, d: Int, a: r.Alloy, old: r.History, x: Array[F64], dt: 
     let u = x[dofs[i]]-x[dofs[i%d]]
     for j in 0..<6 { strain[j] = strain[j] + b[i][j]*u }
   }
-  let reply = r.update_material(a,old,strain,dt)?
+  let reply = split_stress(r.update_material(a,old,strain,dt)?,a,factor)
   let mut k = Array.filled(n*n,0.0)
   let mut f = Array.filled(n,0.0)
   for i in 0..<n {
@@ -81,7 +101,7 @@ struct Evaluation {
   contact: Array[F64], penetration: F64,
 }
 
-fn evaluate(step: LoadStep, old: MechanicalState, x: Array[F64]) -> Result[Evaluation,String] {
+fn evaluate(step: LoadStep, old: MechanicalState, x: Array[F64], factors: Array[F64], pairs: Array[joint.Pair]) -> Result[Evaluation,String] {
   let d = step.domain.dimension()
   let cells = step.domain.cells()
   let pts = step.domain.vertices()
@@ -89,7 +109,7 @@ fn evaluate(step: LoadStep, old: MechanicalState, x: Array[F64]) -> Result[Evalu
   let mut stress: Array[solid.Stress] = []
   let mut history: Array[r.History] = []
   for t in 0..<cells.len() {
-    let (form,response) = local(cells[t],d,step.materials[t],old.history[t],x,step.dt)?
+    let (form,response) = local(cells[t],d,step.materials[t],old.history[t],x,step.dt,factors[t])?
     parts = parts.push(form)
     stress = stress.push(response.stress)
     history = history.push(response.history)
@@ -120,6 +140,15 @@ fn evaluate(step: LoadStep, old: MechanicalState, x: Array[F64]) -> Result[Evalu
       }
     }
   }
+  for pair in pairs {
+    let (form,c) = joint.contact_form(d,pair,x,g.vec3(0.0,0.0,0.0))?
+    for i in 0..<form.dofs.len() {
+      let id = form.dofs[i]
+      contact[id] = contact[id]+form.load[i]
+    }
+    penetration = penetration.max(c.pressure/pair.kn)
+    parts = parts.push(form)
+  }
   let base = forms.assemble_forms(x.len(),parts)?
   let mut load = base.load
   for i in 0..<x.len() { load[i] = load[i]+step.forces[i] }
@@ -127,14 +156,22 @@ fn evaluate(step: LoadStep, old: MechanicalState, x: Array[F64]) -> Result[Evalu
   Ok(Evaluation { system: system, history: history, stress: stress, contact: contact, penetration: penetration })
 }
 
-fn tangent(step: LoadStep, old: MechanicalState, x: Array[F64]) -> Result[fem.System,String] {
-  let eval = evaluate(step,old,x)?
+fn tangent(step: LoadStep, old: MechanicalState, x: Array[F64], factors: Array[F64], pairs: Array[joint.Pair]) -> Result[fem.System,String] {
+  let eval = evaluate(step,old,x,factors,pairs)?
   Ok(eval.system)
 }
 
 /// Total-load step in plane strain or 3D. Only the converged history is returned.
 pub fn mechanical_step(step: LoadStep, old: MechanicalState, tol: nl.Tolerance) -> Result[Mechanics,String] {
+  damaged_step(step,old,tol,Array.filled(step.domain.cells().len(),1.0),[])
+}
+
+pub fn damaged_step(step: LoadStep, old: MechanicalState, tol: nl.Tolerance, factors: Array[F64],
+                    pairs: Array[joint.Pair]) -> Result[Mechanics,String] {
   let m = step.domain
+  if factors.len() != m.cells().len() { return Err("invalid degradation field") }
+  for v in factors { if !(v > 0.0 && v <= 1.0) { return Err("invalid degradation") } }
+  for pair in pairs { if pair.friction != 0.0 { return Err("expected frictionless crack contact") } }
   let d = m.dimension()
   let n = d*m.vertices().len()
   if step.materials.len() != m.cells().len() || old.history.len() != m.cells().len() ||
@@ -147,9 +184,9 @@ pub fn mechanical_step(step: LoadStep, old: MechanicalState, tol: nl.Tolerance) 
     }
     for face in stop.faces { boundary.check_face(m,face)? }
   }
-  let linearize = fn(x: Array[F64]) { tangent(step,old,x) }
+  let linearize = fn(x: Array[F64]) { tangent(step,old,x,factors,pairs) }
   let root = nl.newton(old.u,step.fixed,tol,linearize)?
-  let done = evaluate(step,old,root.values)?
+  let done = evaluate(step,old,root.values,factors,pairs)?
   let mut displacement: Array[g.Vec3] = []
   for i in 0..<m.vertices().len() {
     let z = if d == 3 { root.values[d*i+2] } else { 0.0 }

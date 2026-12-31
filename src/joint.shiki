@@ -49,7 +49,7 @@ pub fn contact_form(d: Int, pair: Pair, x: Array[F64], slip: g.Vec3) -> Result[(
   let mut load: Array[F64] = []
   let n = pair.normal.to_array()
   let kn = if state.pressure > 0.0 { pair.kn } else { 0.0 }
-  let kt = if state.pressure > 0.0 && !state.sliding { pair.kt } else { 0.0 }
+  let kt = if pair.friction > 0.0 && state.pressure > 0.0 && !state.sliding { pair.kt } else { 0.0 }
   for i in 0..<(2*d) {
     load = load.push(if i < d { -force[i%d] } else { force[i%d] })
     for j in 0..<(2*d) {

@@ -31,3 +31,19 @@ import std.geometry as g
   }
   Ok(())
 }
+
+@test fn tetrahedral_tags_survive_refinement() -> Result[Unit,String] {
+  let m = fem.cuboid(1.0,1.0,1.0,1,1,1)?
+  let mut tags: Map[String,Int] = Map.new()
+  for f in boundary.exterior(m)? {
+    if f.normal.z > 0.99 { tags = tags.insert(boundary.face_key(f.nodes),12) }
+  }
+  let first = exchange.Model { domain: m, faces: boundary.tagged_exterior(m,tags)?, regions: Array.filled(6,5) }
+  let u = [0.0,1.0,0.0,0.0,1.0,0.0,1.0,1.0]
+  let r = transfer.refine_model(first,u,0.01)?
+  let again = transfer.refine_model(r.model,transfer.prolong(r,u,1)?,0.01)?
+  let mut area = 0.0
+  for f in boundary.tagged(again.model.faces,12)? { area += f.measure }
+  assert (area-1.0).abs() < 1e-9 && again.model.domain.cells().len() > 6
+  Ok(())
+}

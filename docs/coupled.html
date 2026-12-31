@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>圧密から Li 電析・変形・破壊まで | yoso 1.4</title>
+<link rel="stylesheet" href="style.css">
+<header><nav><a class="brand" href="./">△ yoso</a><a href="#models">モデル</a><a href="#check">精度</a><a href="#run">例題</a><a href="api.html">API</a></nav></header>
+<main>
+<p class="tag">YOSO 1.1 → 1.4　 /　 SHIKI v0.14.3</p>
+<h1>圧密から Li 電析・変形・破壊まで</h1>
+<p>ペレットの成形条件が輸送と界面抵抗にどう影響するかを調べる例です。まず圧縮時の密度と反力を求め、次に電圧を切り替えながら、金属相分率・応力・損傷を更新します。すべての物性値は計算を検証するための仮定値です。</p>
+<div class="start"><a href="#run">例題と CSV ↓</a><a href="#check">メッシュ依存性 ↓</a><a href="bench.html">ブラウザで電気・熱解析 →</a></div>
+<h2>連成例を再現する</h2>
+<p><a href="https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3">Shiki v0.14.3</a> を導入し、ターミナルで実行します。ブラウザの解析画面は電気・熱用です。</p>
+<pre>git clone --branch v1.4.0 https://github.com/ks250206/yoso
+cd yoso
+(cd examples/electrofracture &amp;&amp; shiki --frontend stage0 run) &gt; cell.csv</pre>
+<ol>
+<li><b>圧密</b>　20 nm 四方の計算領域を縦横各 2 分割し、横変位を拘束して高さを 2% 縮めます。上面の反力から得た平均圧力は 14.26 MPa です。</li>
+<li><b>物性の受け渡し</b>　要素相対密度 ρ から拡散係数 D = 10⁻¹⁴(ρ/0.6)² m²/s、圧力 p（Pa）から面積抵抗 R = 2×10⁻⁶(10⁷/p) Ω m² を設定します。これらは例題内の仮定です。圧密後は両者を固定し、元の形状で界面電圧と抵抗降下の和が印加電圧に合うまで反復します。</li>
+<li><b>析出と溶解</b>　−40 mV を 3 ms、続いて +40 mV を 1 ms 印加します。<a href="api.html#battery_step">battery_step</a> は相分率の変化を固有ひずみに換算し、平均応力と損傷を輸送・反応に戻します。各反復は直前の確定状態から開始します。</li>
+</ol>
+<div class="viewer">
+<b>電圧を反転すると何が残るか</b>
+<table><thead><tr><th>時刻 ms</th><th>累積電荷<br>nC/m</th><th>相当塑性<br>ひずみ ×10⁻⁶</th><th>中心損傷<br>×10⁻³</th></tr></thead><tbody>
+<tr><td>1</td><td>−3.667</td><td>226</td><td>0.256</td></tr>
+<tr><td>2</td><td>−7.289</td><td>471</td><td>0.368</td></tr>
+<tr><td>3</td><td>−10.867</td><td>713</td><td>0.498</td></tr>
+<tr><td>4</td><td>−7.123</td><td>883</td><td>0.970</td></tr>
+</tbody></table>
+<p>最後の 1 ms で電荷が正方向へ戻っても損傷は残ります。要素 0 の累積相当クリープひずみは最後に 2.54×10⁻⁶ です。電荷は単位奥行き当たり、ひずみは要素 0、損傷は節点 4 の値です。<a href="experiments/electrofracture.csv">全列を表示</a></p>
+</div>
+<aside>この小規模な例は計算手順と保存則の確認用です。実試料の密度と拡散係数の関係、接触抵抗、降伏・クリープ則、破壊靱性には個別の同定が必要です。圧力の再計算や短絡時間の予測は含みません。</aside>
+<h2 id="models">10 項目の使い分け</h2>
+<h3>v1.2　成形と界面</h3>
+<dl>
+<dt>1　有限変形の粉体塑性</dt><dd><a href="api.html#press_step">press_step</a> は弾性対数ひずみを用い、修正 Cam Clay（join &lt; 0）と簡略化した Drucker–Prager Cap（join &gt; 0）を切り替えます。後者は接続圧力を固定し、せん断側は非膨張、楕円キャップ側は関連流れ・線形硬化です。数値微分で接線を作るため、小規模モデルから始めてください。</dd>
+<dt>2　大滑り接触</dt><dd>反復ごとに変形後の辺・三角形を探索します。<a href="api.html#interact">interact</a> は面内に投影できる候補を全数比較します。角を回り込む際の稜線・頂点への投影は未対応です。</dd>
+<dt>3　混合モード剥離</dt><dd>法線開口と接線ずれを各開始変位で割り、二乗和の平方根で損傷を進めます。剥離部分には再接触時の Coulomb 摩擦が作用します。interface では横変位 0.1、0.2、0.4 で損傷が 0.309、0.817、1 に進み、変位 1 で面番号が 0 から 1 に変わります。</dd>
+</dl>
+<table><thead><tr><th>tooling の材料則</th><th>最大荷重時の密度比</th><th>部分除荷後</th><th>除荷後の硬化圧力</th></tr></thead>
+<tbody><tr><td>修正 Cam Clay</td><td>0.61549</td><td>0.61432</td><td>11.989</td></tr>
+<tr><td>Drucker–Prager Cap</td><td>0.61007</td><td>0.60890</td><td>10.769</td></tr></tbody></table>
+<p>初期相対密度は 0.6、荷重は 14 から 11 まで下げています。圧力はこの例題の材料定数と同じ単位です。</p>
+<h3>v1.3　イオン輸送と反応</h3>
+<dl>
+<dt>4　多成分電解質と電極反応</dt><dd><a href="api.html#reactive_step">reactive_step</a> は Poisson 方程式と多成分 Nernst–Planck 式を反復し、有限サイトの活量、応力、界面勾配、Butler–Volmer 反応を扱います。析出する陽イオンは 1 種です。反応電荷を Faraday 則で相分率とイオン源に換算します。金属相の更新が範囲を外れたら刻みを小さくします。</dd>
+<dt>5　核生成位置と界面の進展</dt><dd><a href="api.html#diffuse_seed">diffuse_seed</a> で初期金属量を保って界面を平滑化し、nuclei に活性点の密度を指定します。reactor では 6 ms 後に左右の相分率が 0.259、中央は 0.216 となり、0.25 の等値線が 2 か所で進みます。位置と閾値を与えた不均一核生成の例です。デンドライトの自発分岐は検証していません。</dd>
+</dl>
+<h3>v1.4　力学と破壊</h3>
+<dl>
+<dt>6　亀裂の閉口とエネルギー</dt><dd><a href="api.html#unilateral_step">unilateral_step</a> は圧縮側の体積剛性を保ち、引張体積成分と偏差成分で AT2 損傷を進めます。明示的に分離した面には固定法線の摩擦なし節点対を設定できます。closure で再開口時の接触エネルギーはゼロに戻ります。均一な弾性引張試験では 64 分割の外力仕事と弾性・破壊エネルギーの相対差が 5×10⁻⁵ 未満です。塑性散逸を含む全系の収支は未検証です。</dd>
+<dt>7　Li の変形と損傷の双方向連成</dt><dd>上の例の力学は微小ひずみの J2 塑性と Norton クリープです。圧密から電気化学への受け渡しは一方向です。<a href="v1.html#restart">ファイル保存と再開</a>は CycleState 専用で、BatteryState は対象外です。</dd>
+</dl>
+<h3>v1.1 以降　計算の制御</h3>
+<dl>
+<dt>8　細分化と履歴の引き継ぎ</dt><dd><a href="api.html#refine_model">refine_model</a> で三角形・四面体を細分化し、親要素の領域と外面タグを引き継ぎます。P1 節点場には prolong、要素値には inherit_cells、連成状態には transfer_cycle または transfer_battery を使います。荷重、拘束、接触面の積分点は新しいメッシュで組み直します。粗視化は対象外です。</dd>
+<dt>9　自動時間刻み</dt><dd><a href="api.html#evolve">evolve</a> は 1 回の全幅ステップと 2 回の半幅ステップを比較し、棄却時に履歴を確定しません。device_until、cycle_until、battery_until を電圧・荷重の切り替え時刻で区切って呼びます。adaptive_device では 5 秒間に 34 ステップが採用されました。</dd>
+</dl>
+<h2 id="check">10　メッシュと時間刻みで結果はどれだけ変わるか</h2>
+<p>ここでは v1.0 の <a href="v1.html#cycle">cycle_step</a> を使い、6 µm 四方、水平引張ひずみ 0.05%、長さ尺度 1.5 µm の試料を −40 mV で 5 秒間計算しました。初期亀裂先端から 1 µm 先の点 (3, 4) µm で、載荷直後からの損傷増分を比較します。時間刻みは 1 秒です。</p>
+<figure>
+<svg viewBox="0 0 520 179" role="img" aria-labelledby="chart-title">
+<title id="chart-title">分割数を 6、12、24 と増やすと、損傷増分は 0.003237、0.003488、0.003877 と増える</title>
+<g fill="#142c35" font-size="15">
+<text x="8" y="21">分割数</text><text x="91" y="21">5 秒後の損傷増分 × 10⁻³</text>
+<path d="M90 30V166 M175 30V166 M260 30V166 M345 30V166 M430 30V166" stroke="#cddbd9"/>
+<text x="8" y="59">6 × 6</text><text x="8" y="105">12 × 12</text><text x="8" y="151">24 × 24</text>
+<g fill="#02685d"><rect x="90" y="40" width="275.17" height="24"/><rect x="90" y="86" width="296.51" height="24"/><rect x="90" y="132" width="329.52" height="24"/></g>
+<text x="375" y="59">3.237</text><text x="397" y="105">3.488</text><text x="430" y="151">3.877</text>
+</g></svg>
+<figcaption>分割数は一辺の区間数です。各正方形を 2 枚の三角形に分けます。<a href="experiments/meshes.csv">初期値・最終値・金属相分率・電荷</a></figcaption>
+</figure>
+<aside><b>損傷増分はまだメッシュ収束していません。</b> 6 分割を基準にすると 24 分割では約 19.8% 大きくなります。6 分割のまま刻みを 1 秒から 0.25 秒に縮めたときの変化は約 −0.91% でした。新しい材料を比較するときは、着目する位置と物理的な長さ尺度を固定し、空間・時間の両方を細かくして差を確認してください。</aside>
+<h3>別の FEM 実装との照合</h3>
+<p>同じ要素分割を使い、scikit-fem で独立に行列を組み立てました。電気・熱の例の最大節点差は <a href="experiments/comparison.csv">電位 2.04×10⁻¹¹ V、温度 2.84×10⁻¹³ K</a>。上の 3 メッシュの載荷直後の観測点では <a href="experiments/notch.csv">損傷の最大差 2.93×10⁻¹¹</a> でした。時刻歴全体の照合、実験値や COMSOL との比較は行っていません。</p>
+<p>以下はリポジトリ直下で実行します。Python は比較検証用です。<a href="https://github.com/ks250206/yoso/blob/main/scripts/compare_crack.py">初期損傷の比較</a>は同梱の meshes.csv を参照します。</p>
+<pre>(cd examples/meshes &amp;&amp; shiki --frontend stage0 run -- fine) &gt; fine.csv
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install scikit-fem==11.0.0
+python scripts/compare_fem.py
+python scripts/compare_crack.py</pre>
+<h2 id="run">ソースと計算結果</h2>
+<p>各例題のディレクトリで <code>shiki --frontend stage0 run</code> を実行します。meshes の通常実行は先頭 3 ケースです。全 5 ケースの計算には <code>-- fine</code> を付けます。</p>
+<table><thead><tr><th>ソース</th><th>確認する量</th><th>結果</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/electrofracture/src/main.shiki">electrofracture</a></td><td>電荷・塑性・クリープ・損傷</td><td><a href="experiments/electrofracture.csv" aria-label="electrofracture CSV">CSV</a></td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/tooling/src/main.shiki">tooling</a></td><td>硬化と密度</td><td><a href="experiments/tooling.csv" aria-label="tooling CSV">CSV</a></td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/interface/src/main.shiki">interface</a></td><td>接触面・反力・剥離</td><td><a href="experiments/interface.csv" aria-label="interface CSV">CSV</a></td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/reactor/src/main.shiki">reactor</a></td><td>界面の進展・物質収支</td><td><a href="experiments/reactor.csv" aria-label="reactor CSV">CSV</a></td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/closure/src/main.shiki">closure</a></td><td>閉口とエネルギー</td><td><a href="experiments/closure.csv" aria-label="closure CSV">CSV</a></td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/adaptive_device/src/main.shiki">adaptive_device</a></td><td>採用時刻と誤差</td><td><a href="experiments/adaptive_device.csv" aria-label="adaptive_device CSV">CSV</a></td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/meshes/src/main.shiki">meshes</a></td><td>空間・時間分割の影響</td><td><a href="experiments/meshes.csv" aria-label="meshes CSV">CSV</a></td></tr>
+</tbody></table>
+<footer><a href="./">全 35 例へ</a>　·　<a href="advanced.html#eis">EIS 順解析と Zairyo 連携</a>　·　<a href="api.html">公開 API</a></footer>
+</main></html>

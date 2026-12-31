@@ -1,0 +1,85 @@
+import fem
+import mechanics as mech
+import crack
+import phase
+import joint
+import nonlinear as nl
+
+pub struct FractureLaw {
+  pub gc: F64, pub length: F64, pub residual: F64, pub faces: Array[joint.Pair],
+}
+pub struct Energy { pub stored: F64, pub surface: F64, pub contact: F64 }
+pub struct Unilateral {
+  pub mechanics: mech.Mechanics, pub fracture: crack.CrackState, pub energy: Energy, pub feedback: nl.Coupled,
+}
+
+struct Fields { body: mech.Mechanics, history: Array[F64], energy: Energy }
+
+fn balance(step: mech.LoadStep, a: FractureLaw, old: mech.MechanicalState, initial: crack.CrackState,
+           d: Array[F64], tol: nl.Tolerance) -> Result[Fields,String] {
+  let m = step.domain
+  let cells = m.cells()
+  let mut factors: Array[F64] = []
+  let mut surface = 0.0
+  for e in cells {
+    let mut scale = a.residual
+    let grad = fem.gradient(e,d)
+    surface += 0.5*a.gc*a.length*e.measure*grad.dot(grad)
+    for i in e.nodes {
+      scale += (1.0-a.residual)*(1.0-d[i])*(1.0-d[i])/e.nodes.len().to_f64()
+      surface += 0.5*a.gc*e.measure*d[i]*d[i]/(a.length*e.nodes.len().to_f64())
+    }
+    factors = factors.push(scale.min(1.0))
+  }
+  let result = mech.damaged_step(step,old,tol,factors,a.faces)?
+  let mut history = initial.history
+  let mut energy = 0.0
+  for j in 0..<cells.len() {
+    let e = step.materials[j].elastic
+    let bulk = e.young/(3.0*(1.0-2.0*e.poisson))
+    let mu = e.young/(2.0*(1.0+e.poisson))
+    let s = result.solid.stress[j]
+    let scale = factors[j]
+    let positive = s.mean.max(0.0)/scale
+    let q = s.mises/scale
+    let drive = positive*positive/(2.0*bulk)+q*q/(6.0*mu)
+    let compression = s.mean.min(0.0)
+    history[j] = history[j].max(drive)
+    energy += cells[j].measure*(drive*scale+compression*compression/(2.0*bulk))
+  }
+  let u = result.solid.displacement
+  let mut contact = 0.0
+  for pair in a.faces {
+    let over = (u[pair.a].sub(u[pair.b]).dot(pair.normal)-pair.gap).max(0.0)
+    contact += 0.5*pair.kn*pair.area*over*over
+  }
+  if !energy.is_finite() || !surface.is_finite() || !contact.is_finite() { return Err("invalid energy") }
+  Ok(Fields { body: result, history: history, energy: Energy { stored: energy, surface: surface, contact: contact } })
+}
+
+fn sweep(step: mech.LoadStep, a: FractureLaw, old: mech.MechanicalState, initial: crack.CrackState,
+         d: Array[F64], tol: nl.Tolerance) -> Result[Array[F64],String] {
+  let fields = balance(step,a,old,initial,d,tol)?
+  let mut h = fields.history
+  for i in 0..<h.len() { h[i] = h[i]*(1.0-a.residual) }
+  let mut seed: Array[Int] = []
+  for i in 0..<d.len() { if initial.damage[i] == 1.0 { seed = seed.push(i) } }
+  let mut next = phase.fracture_seeded(step.domain,h,a.gc,a.length,seed)?
+  for i in 0..<d.len() { next[i] = next[i].max(initial.damage[i]).min(1.0) }
+  Ok(next)
+}
+
+/// AT2 with a volumetric/deviatoric split, effective-stress plasticity and
+/// creep. Optional frictionless penalty pairs represent explicit crack faces.
+pub fn unilateral_step(step: mech.LoadStep, a: FractureLaw, old: mech.MechanicalState, initial: crack.CrackState,
+                       tol: nl.Tolerance, relax: F64, outer: nl.Tolerance) -> Result[Unilateral,String] {
+  if initial.damage.len() != step.domain.vertices().len() || initial.history.len() != step.domain.cells().len() ||
+     !(a.gc > 0.0 && a.length > 0.0 && a.residual > 0.0 && a.residual < 1.0) { return Err("invalid fracture data") }
+  for v in initial.damage { if !(v >= 0.0 && v <= 1.0) { return Err("invalid damage") } }
+  for v in initial.history { if !(v >= 0.0 && v.is_finite()) { return Err("invalid fracture history") } }
+  let f = fn(d: Array[F64]) { sweep(step,a,old,initial,d,tol) }
+  let fp = nl.couple(initial.damage,relax,outer,f)?
+  let end = balance(step,a,old,initial,fp.values,tol)?
+  let state = crack.CrackState { damage: fp.values, history: end.history }
+  Ok(Unilateral { mechanics: end.body, fracture: state, energy: end.energy, feedback: fp })
+}

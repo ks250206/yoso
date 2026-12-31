@@ -38,3 +38,5 @@ pub import powder.{Powder, PowderPoint, PowderResponse, loose, powder_element}
 pub import mixed.{Interface, InterfaceState, Interaction, intact, interact}
 pub import tooling.{Press, PressState, PressResult, unpressed, press_step}
 pub import reactive.{Reactor, SolutionState, Reaction, diffuse_seed, reactive_step}
+pub import unilateral.{FractureLaw, Energy, Unilateral, unilateral_step}
+pub import battery.{Battery, BatteryState, BatteryControl, BatteryResult, battery_step, battery_until, transfer_battery}

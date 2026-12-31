@@ -1,6 +1,6 @@
 import yoso as y
 
-// Compare the same notched sample with and without damage feedback.
+// Compare fixed physical probes across mesh sizes and time steps.
 fn run_cycle(gain: F64, nx: Int, dt: F64, steps: Int) -> Result[Unit,String] effects { Console } {
   let m = y.rectangle(6e-6,6e-6,nx,nx)?
   let pts = m.vertices()

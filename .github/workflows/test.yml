@@ -1,7 +1,7 @@
 name: Shiki FEM tests
 on:
   push:
-    paths: ['scripts/**', 'docs/api.json', 'docs/research/**', 'docs/validation/**', 'src/**', 'examples/**', 'shiki.toml', '.github/workflows/test.yml']
+    paths: ['scripts/**', 'docs/api.json', 'docs/research/**', 'docs/validation/**', 'docs/experiments/**', 'docs/data/nyquist.svg', 'integrations/zairyo/**', 'src/**', 'examples/**', 'shiki.toml', '.github/workflows/test.yml']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -40,3 +40,19 @@ jobs:
           (cd examples/large && shiki --frontend stage0 run -- 320 grid)
           (cd examples/large && shiki --frontend stage0 run -- 1000000)
           (cd examples/device && shiki --frontend stage0 run -- 1e-10)
+      - name: Cross-check electric, thermal and pre-crack fields
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fem"
+          source "$RUNNER_TEMP/fem/bin/activate"
+          python -m pip install -q scikit-fem==11.0.0
+          python scripts/compare_fem.py
+          python scripts/compare_crack.py
+      - name: Reproduce the Zairyo Nyquist plot
+        run: |
+          mkdir "$RUNNER_TEMP/yoso"
+          git archive HEAD | tar xf - -C "$RUNNER_TEMP/yoso"
+          git clone -q https://github.com/ks250206/zairyo.git "$RUNNER_TEMP/zairyo"
+          git -C "$RUNNER_TEMP/zairyo" checkout -q --detach 1f70c54c928fa643071ba96ea81b9028523f818b
+          (cd "$RUNNER_TEMP/yoso/integrations/zairyo" && shiki lock &&
+            shiki --frontend stage0 run > "$RUNNER_TEMP/nyquist.svg")
+          cmp docs/data/nyquist.svg "$RUNNER_TEMP/nyquist.svg"

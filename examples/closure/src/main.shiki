@@ -1,0 +1,36 @@
+import yoso as y
+import std.geometry as g
+
+// Two bodies, a split interface with 0.01 initial clearance and no friction.
+fn main() -> Result[Unit,String] effects { Console } {
+  let base = y.rectangle(1.0,1.0,1,1)?
+  let mut pts = base.vertices()
+  for p in base.vertices() { pts = pts.push(p.add(g.vec3(0.0,1.01,0.0))) }
+  let m = y.mesh(pts,[[0,1,3],[0,3,2],[4,5,7],[4,7,6]])?
+  let mut pairs: Array[y.Pair] = []
+  for i in 0..<2 {
+    pairs = pairs.push(y.Pair { a: i+2, b: i+4, normal: g.vec3(0.0,1.0,0.0), area: 0.5,
+                                gap: 0.01, kn: 10000.0, kt: 1000.0, friction: 0.0 })
+  }
+  let law = y.FractureLaw { gc: 2.0, length: 0.2, residual: 0.001, faces: pairs }
+  let mat = y.Material { young: 100.0, poisson: 0.0, free_strain: 0.0 }
+  let alloy = y.Alloy { elastic: mat, yield_stress: 1e6, hardening: 0.0, reference: 1.0, rate: 0.0, exponent: 1.0 }
+  let mut f = y.CrackState { damage: Array.filled(8,0.0), history: Array.filled(4,0.0) }
+  let mut state = y.unloaded(m)
+  println("dy,penetration,contact_energy,elastic_energy,surface_energy")
+  for dy in [0.0,-0.015,-0.025,-0.01,0.005] {
+    let mut bc: Array[y.Fixed] = []
+    for i in 0..<8 { bc = bc.push(y.fix(2*i,0.0)) }
+    for i in 0..<2 { bc = bc.push(y.fix(2*i+1,0.0)).push(y.fix(2*(6+i)+1,dy)) }
+    let load = y.LoadStep { domain: m, materials: Array.filled(4,alloy), fixed: bc,
+                            forces: Array.filled(16,0.0), stops: [], dt: 1.0 }
+    let r = y.unilateral_step(load,law,state,f,y.tolerance(),1.0,y.tolerance())?
+    state = r.mechanics.state
+    f = r.fracture
+    if dy < -0.01 { assert r.energy.contact > 0.0 }
+    if dy > 0.0 { assert r.energy.contact < 1e-12 }
+    println(dy.to_string()+","+r.mechanics.penetration.to_string()+","+r.energy.contact.to_string()+","+
+            r.energy.stored.to_string()+","+r.energy.surface.to_string())
+  }
+  Ok(())
+}

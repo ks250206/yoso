@@ -87,6 +87,6 @@ let sys = y.weak_form(m,1,a,l)?</pre>
 <p>正電流を溶解とし、Faraday 則でイオン濃度と金属相を逆向きに更新してから、閉じた領域でイオンを拡散させます。相分率が [0,1] を外れる場合やイオンが枯渇する場合は時間刻みを減らしてください。電解質は有効伝導率と拡散係数で表し、この例では多成分 PNP と同時には解いていません。</p>
 <h3>3 相の体積分率を追う</h3>
 <p><code>grain_step</code> は各粒の分率 f を 2f−1 に写して Allen–Cahn 方程式を解き、各節点で非負かつ合計 1 となるように射影します。<code>grains</code> では中央の粒の面積率が 12 ステップで 14.58 % から 9.57 % まで減少します。相ごとの体積は保存しません。粒ごとに異なる界面エネルギーや結晶方位は未対応です。</p>
-<footer><a href="./">全 28 例へ</a>　·　<a href="advanced.html#eis">EIS 順解析と Zairyo 連携</a>　·　<a href="https://github.com/ks250206/yoso">GitHub</a></footer>
+<footer><a href="./">全例題へ</a>　·　<a href="advanced.html#eis">EIS 順解析と Zairyo 連携</a>　·　<a href="https://github.com/ks250206/yoso">GitHub</a></footer>
 </main>
 </html>
