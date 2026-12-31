@@ -77,11 +77,6 @@ fn sweep(model: Device, old: DeviceState, feedback: Array[F64], etol: nl.Toleran
   Ok(Sweep { electric: electric, heat: heat, body: body, concentration: updated, scaled: scaled })
 }
 
-fn update(model: Device, old: DeviceState, x: Array[F64], etol: nl.Tolerance, ftol: nl.Tolerance) -> Result[Array[F64],String] {
-  let reply = sweep(model,old,x,etol,ftol)?
-  Ok(reply.scaled)
-}
-
 /// Iterate two scaled feedback fields. All trials restart at the same committed time.
 pub fn device_step(model: Device, old: DeviceState, relaxation: F64, etol: nl.Tolerance,
                    ftol: nl.Tolerance, outer: nl.Tolerance) -> Result[DeviceResult,String] {
@@ -97,9 +92,8 @@ pub fn device_step(model: Device, old: DeviceState, relaxation: F64, etol: nl.To
   let mut x: Array[F64] = []
   for v in old.temperature { x = x.push(v/model.reference_t) }
   for v in old.concentration { x = x.push(v/model.reference_c) }
-  let f = fn(trial: Array[F64]) { update(model,old,trial,etol,ftol) }
-  let fp = nl.couple(x,relaxation,outer,f)?
-  let result = sweep(model,old,fp.values,etol,ftol)?
+  let f = fn(trial: Array[F64]) { sweep(model,old,trial,etol,ftol) }
+  let (fp,result) = nl.couple_with(x,relaxation,outer,f,fn(r: Sweep) { r.scaled })?
   let state = DeviceState { body: result.body.state, concentration: result.concentration,
                             temperature: result.heat.values, potential: result.electric.field.values }
   Ok(DeviceResult { state: state, electric: result.electric, heat: result.heat, mechanics: result.body, feedback: fp })

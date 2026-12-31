@@ -1,8 +1,8 @@
 # yoso（要素）
 
-純 Shiki の汎用有限要素ライブラリ v1.5.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
+純 Shiki の汎用有限要素ライブラリ v1.6.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
 
-[v1.5 圧密試験の CSV から物性を同定](https://ks250206.github.io/yoso/loading.html) · [v1.1–1.4 圧密から Li 電析・変形・破壊まで](https://ks250206.github.io/yoso/coupled.html) · [v1.0 ガイド](https://ks250206.github.io/yoso/v1.html) · [公開 API 検索](https://ks250206.github.io/yoso/api.html) · [ブラウザで電気・熱解析](https://ks250206.github.io/yoso/bench.html) · [v0.5–0.7 の実践ガイドと Li 電析ビューア](https://ks250206.github.io/yoso/research.html) · [v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
+[v1.6 前回解と行列の再利用](https://ks250206.github.io/yoso/reuse.html) · [v1.5 圧密試験の CSV から物性を同定](https://ks250206.github.io/yoso/loading.html) · [v1.1–1.4 圧密から Li 電析・変形・破壊まで](https://ks250206.github.io/yoso/coupled.html) · [v1.0 ガイド](https://ks250206.github.io/yoso/v1.html) · [公開 API 検索](https://ks250206.github.io/yoso/api.html) · [ブラウザで電気・熱解析](https://ks250206.github.io/yoso/bench.html) · [v0.5–0.7 の実践ガイドと Li 電析ビューア](https://ks250206.github.io/yoso/research.html) · [v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
 
 | 例題 | 学べること | 検証量 |
 | --- | --- | --- |
@@ -76,6 +76,13 @@ fn main() -> Result[Unit, String] effects { Console } {
 }
 ```
 
+## v1.6 の反復計算
+
+- `sparse_solve_from` は前回の解を初期値に使い、変更された拘束を反映して補正方程式を解きます。局所荷重を変えた 65,536 自由度の例では CG が 270 回から 153 回に減りました。
+- `prepare_fracture` と `solve_fracture` は固定した AT2 行列と対角位置を再利用します。`couple_with` は収束判定に使った試行結果を保持します。
+- [電析・破壊の連成例と測定条件](https://ks250206.github.io/yoso/reuse.html) では 24 分割の 5 ステップが中央値で 23.96 秒から 16.80 秒になりました。各 3 回、Linux x86_64、Shiki v0.14.3 stage0 での測定です。
+- `check_sparse_size` は次元と入力項数を事前に検査します。[Shiki 本体への提案と yoso での対応範囲](docs/shiki-notes.md) も参照してください。
+
 ## v1.5 の実測比較とメッシュ収束
 
 - [ブラウザで物性同定](https://ks250206.github.io/yoso/loading.html) できます。CSV は端末内で処理します。[Tran ほかの図 2k・2l を読み取った概算値](examples/loading) では、同定 7 点・検証 3 点の伝導率 MAPE が 4.14%、厚さ減少率 RMSE が 0.96 ポイントでした。湿式粉砕 4 時間の Li₆PS₅Cl テープでの補間です。
@@ -124,12 +131,12 @@ fn main() -> Result[Unit, String] effects { Console } {
 | [crack](src/crack.shiki) / [plating](src/plating.shiki) / [grains](src/grains.shiki) | crack_step, plating_step, grain_step |
 | [adapt](src/adapt.shiki) / [highorder](src/highorder.shiki) | estimate_error, adapt_mesh, refine, p2, lagrange |
 | [axis](src/axis.shiki) | axis_system, axis_pressure, axis_solid |
-| [iterative](src/iterative.shiki) | sparse_solve, chain_solve |
+| [iterative](src/iterative.shiki) | sparse_solve, sparse_solve_from, chain_solve |
 | [finite](src/finite.shiki) / [joint](src/joint.shiki) | finite_step, powder_update, coulomb, contact_resistance |
 | [device](src/device.shiki) | Device, DeviceState, device_step |
 | [frequency](src/frequency.shiki) | harmonic, ac_field, linearized_port, impedance |
-| [phase](src/phase.shiki) | allen_cahn, cahn_hilliard, fracture_phase, fracture_seeded |
-| [nonlinear](src/nonlinear.shiki) | newton, couple, Tolerance |
+| [phase](src/phase.shiki) | allen_cahn, cahn_hilliard, fracture_phase, fracture_seeded, prepare_fracture, solve_fracture |
+| [nonlinear](src/nonlinear.shiki) | newton, couple, couple_with, Tolerance |
 | [rheology](src/rheology.shiki) | Alloy, History, virgin, update_material |
 | [mechanics](src/mechanics.shiki) | Stop, LoadStep, unloaded, mechanical_step |
 | [electrode](src/electrode.shiki) | Kinetics, Electrode, butler_volmer, electrode_solve |
@@ -138,7 +145,7 @@ fn main() -> Result[Unit, String] effects { Console } {
 | [boundary](src/boundary.shiki) | exterior, on_plane, tagged, prescribe, surface_load |
 | [diffusion](src/diffusion.shiki) | Medium, Conductivity, isotropic, inflow, convection, steady, advance, assemble_diffusion |
 | [forms](src/forms.shiki) | LocalForm, assemble_forms, quadrature, integral, probe |
-| [fem](src/fem.shiki) | mesh, rectangle, graded_rectangle, cuboid, assemble, System.solve, conduction, fix |
+| [fem](src/fem.shiki) | mesh, rectangle, graded_rectangle, cuboid, assemble, sparse_limits, check_sparse_size, System.solve, conduction, fix |
 | [solid](src/solid.shiki) | Material, elasticity, plane_stress, Stress |
 | [transport](src/transport.shiki) | mean_stress, drift_step |
 | [compaction](src/compaction.shiki) | Sample, compact |

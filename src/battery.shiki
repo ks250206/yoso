@@ -66,11 +66,6 @@ fn feedback(a: Battery, s: BatteryState) -> Array[F64] {
   out
 }
 
-fn update(a: Battery, s: BatteryState, bias: F64, dt: F64, ctrl: BatteryControl, x: Array[F64]) -> Result[Array[F64],String] {
-  let r = trial(a,s,bias,dt,ctrl,x)?
-  Ok(feedback(a,r.state))
-}
-
 /// Iterate stress-driven PNP and plating with eigenstrain, J2, Norton
 /// and irreversible AT2. Only the final trial commits plastic and creep history.
 pub fn battery_step(a: Battery, old: BatteryState, bias: F64, dt: F64, ctrl: BatteryControl) -> Result[BatteryResult,String] {
@@ -82,9 +77,9 @@ pub fn battery_step(a: Battery, old: BatteryState, bias: F64, dt: F64, ctrl: Bat
     return Err("invalid battery model or time")
   }
   for u in a.reference { if !(u >= 0.0 && u <= 1.0) { return Err("invalid stress-free fraction") } }
-  let f = fn(x: Array[F64]) { update(a,old,bias,dt,ctrl,x) }
-  let fp = nl.couple(feedback(a,old),ctrl.outer_relax,ctrl.outer,f)?
-  let end = trial(a,old,bias,dt,ctrl,fp.values)?
+  let f = fn(x: Array[F64]) { trial(a,old,bias,dt,ctrl,x) }
+  let field = fn(t: Trial) { feedback(a,t.state) }
+  let (fp,end) = nl.couple_with(feedback(a,old),ctrl.outer_relax,ctrl.outer,f,field)?
   Ok(BatteryResult { state: end.state, reaction: end.reaction, fracture: end.fracture, feedback: fp })
 }
 

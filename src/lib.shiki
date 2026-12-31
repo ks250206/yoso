@@ -1,4 +1,4 @@
-pub import fem.{cuboid, rectangle, graded_rectangle, Mesh, Element, mesh, System, Solution, Fixed, fix, assemble, conduction, Field}
+pub import fem.{SparseLimits, sparse_limits, check_sparse_size, cuboid, rectangle, graded_rectangle, Mesh, Element, mesh, System, Solution, Fixed, fix, assemble, conduction, Field}
 pub import solid.{plane_stress, Material, Stress, Solid, elasticity}
 pub import transport.{mean_stress, drift_step}
 pub import exchange.{Model, gmsh_model, TaggedMesh, gmsh, Scalar, Vector, vtk}
@@ -6,19 +6,19 @@ pub import compaction.{Sample, Pellet, compact}
 pub import boundary.{Facet, exterior, tagged, on_plane, prescribe, surface_load}
 pub import diffusion.{Conductivity, isotropic, Medium, Exchange, inflow, convection, assemble_diffusion, steady_loaded, steady, advance}
 pub import forms.{LocalForm, assemble_forms, QuadraturePoint, quadrature, integral, probe}
-pub import nonlinear.{Tolerance, tolerance, Root, newton, Coupled, couple}
+pub import nonlinear.{Tolerance, tolerance, Root, newton, Coupled, couple, couple_with}
 pub import electrode.{Kinetics, Electrode, Rate, Electric, arrhenius, butler_volmer, electrode_solve}
 pub import coupling.{Conductor, CellProblem, Electrothermal, electrothermal}
 pub import rheology.{Alloy, History, virgin, Response, update_material}
 pub import mechanics.{Stop, LoadStep, MechanicalState, Mechanics, unloaded, mechanical_step}
 pub import swelling.{Swelling, ChemoMechanical, swelling_step}
-pub import iterative.{general_solve, Iterative, sparse_solve, chain_solve}
+pub import iterative.{general_solve, Iterative, sparse_solve, sparse_solve_from, chain_solve}
 pub import adapt.{Refinement, estimate_error, refine, adapt_mesh, Quadratic, p2}
 pub import axis.{axis_system, axis_pressure, axis_solid}
 pub import joint.{Pair, Contact, coulomb, contact_resistance}
 pub import finite.{Bulk, hyperelastic, Volume, powder_update, LargeStep, LargeState, reference_state, Deformed, finite_step}
 pub import frequency.{Phasor, harmonic, Dielectric, Port, FrequencyResponse, ACField, linearized_port, ac_field, impedance}
-pub import phase.{Phase, PhaseResult, allen_cahn, cahn_hilliard, fracture_phase, fracture_seeded}
+pub import phase.{Phase, PhaseResult, allen_cahn, cahn_hilliard, fracture_phase, fracture_seeded, FractureOperator, prepare_fracture, solve_fracture}
 pub import device.{Device, DeviceState, DeviceResult, device_step}
 pub import highorder.{Lagrange, lagrange}
 pub import study.{TimeControl, Trajectory, integrate_time, SampleResult, sweep_grid, FitResult, identify}

@@ -104,6 +104,16 @@ pub struct Coupled {
 /// Test the unrelaxed defect. Returned values are the input of the final sweep.
 pub fn couple(initial: Array[F64], relaxation: F64, tol: Tolerance,
               sweep: fn(Array[F64]) -> Result[Array[F64],String]) -> Result[Coupled,String] {
+  let identity = fn(v: Array[F64]) { v }
+  let (report,_) = couple_with(initial,relaxation,tol,sweep,identity)?
+  Ok(report)
+}
+
+/// Keep the full result of the accepted sweep. report.values is its input,
+/// while observe(result) is the unrelaxed output used to test convergence.
+pub fn couple_with[T](initial: Array[F64], relaxation: F64, tol: Tolerance,
+                      sweep: fn(Array[F64]) -> Result[T,String],
+                      observe: fn(T) -> Array[F64]) -> Result[(Coupled,T),String] {
   if !valid(tol) || initial.len() == 0 || !(relaxation > 0.0 && relaxation <= 1.0) {
     return Err("invalid coupling options")
   }
@@ -111,7 +121,8 @@ pub fn couple(initial: Array[F64], relaxation: F64, tol: Tolerance,
   for v in x { if !v.is_finite() { return Err("invalid coupling state") } }
   let mut defect = 0.0
   for step in 1..=tol.limit {
-    let y = sweep(x)?
+    let result = sweep(x)?
+    let y = observe(result)
     if y.len() != x.len() { return Err("feedback size changed") }
     defect = 0.0
     let mut converged = true
@@ -121,7 +132,7 @@ pub fn couple(initial: Array[F64], relaxation: F64, tol: Tolerance,
       defect = defect.max(diff)
       if diff > tol.absolute + tol.relative*y[i].abs().max(x[i].abs()) { converged = false }
     }
-    if converged { return Ok(Coupled { values: x, iterations: step, mismatch: defect }) }
+    if converged { return Ok((Coupled { values: x, iterations: step, mismatch: defect },result)) }
     for i in 0..<x.len() { x[i] = x[i]+relaxation*(y[i]-x[i]) }
   }
   Err("coupling iteration limit, mismatch " + defect.to_string())

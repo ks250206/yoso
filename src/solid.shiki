@@ -100,6 +100,8 @@ fn solve_solid(m: fem.Mesh, materials: Array[Material], forces: Array[F64], fixe
   let n = d * m.vertices().len()
   let cells = m.cells()
   if materials.len() != cells.len() || forces.len() != n { return Err("invalid solid data length") }
+  let local = d*(d+1)
+  fem.check_sparse_size(n,cells.len()*local*local)?
   supports(m, fixed)?
   let mut rows: Array[Int] = []
   let mut cols: Array[Int] = []

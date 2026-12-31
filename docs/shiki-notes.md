@@ -2,6 +2,16 @@
 
 測定環境は Linux x86_64、Shiki v0.14.3、stage0 インタープリターです。API と上限は [shiki-lang main の確認時点](https://github.com/ks250206/shiki-lang/tree/efda6d04428325440a43c9fde509a48b1caad5f0) も参照しました。本体への変更は行っていません。
 
+## 実装の進捗
+
+| Shiki 本体への提案 | yoso v1.6 での対応 |
+| --- | --- |
+| [#1226 初期解の指定](https://github.com/ks250206/shiki-lang/issues/1226) | 対称正定値系の CG で補正方程式を利用。BiCGSTAB は対象外 |
+| [#1227 上限照会と診断](https://github.com/ks250206/shiki-lang/issues/1227) | v0.14.3 の既知の上限を静的に検査 |
+| [#1228 COO の対応表と IC(0) の再利用](https://github.com/ks250206/shiki-lang/issues/1228) | AT2 の固定行列と対角位置を保持。IC(0) の数値前処理は毎回構築 |
+
+[連成計算の実測値と API の使い方](https://ks250206.github.io/yoso/reuse.html)
+
 ## 1. CG と BiCGSTAB に任意の初期解を渡せるようにする
 
 [公開された反復法](https://github.com/ks250206/shiki-lang/blob/efda6d04428325440a43c9fde509a48b1caad5f0/crates/shiki-syntax/std/sparse.shiki#L66-L73) に、既存の呼び出しを維持したまま初期ベクトルを受け取る関数を追加する案です。[内部の solve](https://github.com/ks250206/shiki-lang/blob/efda6d04428325440a43c9fde509a48b1caad5f0/crates/shiki-interpreter/src/standard/sparse.rs#L471-L503) はすでに x を受け取ります。長さと有限性の検査、初期残差が許容値以内なら反復 0、右辺がゼロのときの処理、前回解が悪い場合の残差検査を共通にできます。

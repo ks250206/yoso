@@ -258,6 +258,12 @@
     "description": ""
   },
   {
+    "name": "FractureOperator",
+    "source": "phase",
+    "signature": "pub struct FractureOperator { /* private fields */ }",
+    "description": "Constant AT2 gradient and mass terms, including the locations of the diagonal.\nRebuild when the mesh, material constants or fully broken nodes change."
+  },
+  {
     "name": "FrequencyResponse",
     "source": "frequency",
     "signature": "pub struct FrequencyResponse { pub frequency_hz: Array[F64], pub real: Array[F64], pub imag: Array[F64] }",
@@ -624,6 +630,12 @@
     "description": ""
   },
   {
+    "name": "SparseLimits",
+    "source": "fem",
+    "signature": "pub struct SparseLimits { pub dimension: Int, pub entries: Int, pub iterations: Int }",
+    "description": "Static Shiki v0.14.3 interpreter limits. Entries count all COO contributions\nbefore duplicate summation, or the stored entries for CSR."
+  },
+  {
     "name": "Stop",
     "source": "mechanics",
     "signature": "pub struct Stop { pub faces: Array[boundary.Facet], pub normal: g.Vec3, pub offset: F64, pub penalty: F64, }",
@@ -810,6 +822,12 @@
     "description": "O(n) LDL^T for a symmetric positive definite tridiagonal system, with no\nstd.sparse CSR dimension restriction. off[i] connects i and i+1."
   },
   {
+    "name": "check_sparse_size",
+    "source": "fem",
+    "signature": "pub fn check_sparse_size(dofs: Int, entries: Int) -> Result[Unit,String]",
+    "description": "Check a square system before allocating triplets. This does not estimate\nfactor fill, memory availability or the solver's independent work budget."
+  },
+  {
     "name": "compact",
     "source": "compaction",
     "signature": "pub fn compact(samples: Array[Sample], pressure: F64, mass: F64, area: F64, true_density: F64) -> Result[Pellet, String]",
@@ -850,6 +868,12 @@
     "source": "nonlinear",
     "signature": "pub fn couple(initial: Array[F64], relaxation: F64, tol: Tolerance, sweep: fn(Array[F64]) -> Result[Array[F64],String]) -> Result[Coupled,String]",
     "description": "A sweep solves all subproblems once and returns the updated feedback field.\nTest the unrelaxed defect. Returned values are the input of the final sweep."
+  },
+  {
+    "name": "couple_with",
+    "source": "nonlinear",
+    "signature": "pub fn couple_with[T](initial: Array[F64], relaxation: F64, tol: Tolerance, sweep: fn(Array[F64]) -> Result[T,String], observe: fn(T) -> Array[F64]) -> Result[(Coupled,T),String]",
+    "description": "Keep the full result of the accepted sweep. report.values is its input,\nwhile observe(result) is the unrelaxed output used to test convergence."
   },
   {
     "name": "crack_step",
@@ -1164,6 +1188,12 @@
     "description": "Predict the compressed thickness divided by initial thickness, and sigma in S/m.\nReject pressure extrapolation. The model has no unloading branch."
   },
   {
+    "name": "prepare_fracture",
+    "source": "phase",
+    "signature": "pub fn prepare_fracture(m: fem.Mesh, gc: F64, length: F64, seed: Array[Int]) -> Result[FractureOperator,String]",
+    "description": ""
+  },
+  {
     "name": "prescribe",
     "source": "boundary",
     "signature": "pub fn prescribe(faces: Array[Facet], components: Int, axis: Int, value: F64) -> Result[Array[fem.Fixed], String]",
@@ -1254,16 +1284,34 @@
     "description": "Closest perpendicular projection in the deformed configuration.\nPass the last *committed* coordinates and bond for every trial."
   },
   {
+    "name": "solve_fracture",
+    "source": "phase",
+    "signature": "pub fn solve_fracture(op: FractureOperator, driving: Array[F64], previous: Array[F64]) -> Result[fem.Solution,String]",
+    "description": "Solve the prepared AT2 equation. Previous damage is a numerical initial\nguess only. Apply irreversibility against the committed state separately."
+  },
+  {
     "name": "solve_panel",
     "source": "bench",
     "signature": "pub fn solve_panel(p: Panel) -> Result[PanelResult,String]",
     "description": "Grounded isothermal bottom, insulated sides, Joule heat from the P1 electric field.\nCurrent, integrated dissipation and heat removal are per metre of depth."
   },
   {
+    "name": "sparse_limits",
+    "source": "fem",
+    "signature": "pub fn sparse_limits() -> SparseLimits",
+    "description": ""
+  },
+  {
     "name": "sparse_solve",
     "source": "iterative",
     "signature": "pub fn sparse_solve(sys: fem.System, fixed: Array[fem.Fixed], tol: F64, limit: Int, fallback: Bool) -> Result[Iterative,String]",
     "description": "Incomplete Cholesky CG with optional Jacobi fallback. Work stays in CSR."
+  },
+  {
+    "name": "sparse_solve_from",
+    "source": "iterative",
+    "signature": "pub fn sparse_solve_from(sys: fem.System, fixed: Array[fem.Fixed], previous: Array[F64], tol: F64, limit: Int, fallback: Bool) -> Result[Iterative,String]",
+    "description": "Start CG from a previous nodal field. Constrained entries are replaced by\nthe current boundary values. The tolerance is relative to the free RHS, not\nthe correction RHS. A guess no better than zero is discarded."
   },
   {
     "name": "steady",

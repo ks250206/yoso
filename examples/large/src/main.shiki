@@ -101,31 +101,17 @@ fn diagonal(n: Int) -> Result[Unit,String] effects { Console } {
   Ok(())
 }
 
-// Emulate an initial guess with a correction equation. Match the absolute
-// residual target of the direct zero-start run and check the true residual.
+// Compare identical free RHS tolerances on a localized load change.
 fn perturb(sys: y.System, previous: Array[F64], side: Int) -> Result[Unit,String] effects { Console } {
   let a = sys.stiffness
   let n = a.rows
   let mut b = sys.load
   b[(side/2)*(side+1)] = b[(side/2)*(side+1)]+0.001
-  let cold = sp.cg(a,b,1e-10,2000,sp.Preconditioner.IC0)?
-  let mut residual = sp.mul(a,previous)?
-  let mut norm = 0.0
-  let mut initial = 0.0
-  for i in 0..<n {
-    residual[i] = b[i]-residual[i]
-    initial += residual[i]*residual[i]
-    norm += b[i]*b[i]
-  }
-  let correction = sp.cg(a,residual,1e-10*(norm/initial).sqrt(),2000,sp.Preconditioner.IC0)?
-  let mut x = previous
-  for i in 0..<n { x[i] = previous[i]+correction.x[i] }
-  let ax = sp.mul(a,x)?
-  let mut error = 0.0
-  for i in 0..<n { error += (ax[i]-b[i])*(ax[i]-b[i]) }
-  let relative = (error/norm).sqrt()
-  assert relative < 1.01e-10 && cold.relative_residual < 1.01e-10
-  println(n.to_string()+","+cold.iterations.to_string()+","+correction.iterations.to_string()+","+
-          cold.relative_residual.to_string()+","+relative.to_string())
+  let updated = y.System { stiffness: a, load: b }
+  let cold = y.sparse_solve(updated,[],1e-10,2000,false)?
+  let warm = y.sparse_solve_from(updated,[],previous,1e-10,2000,false)?
+  assert warm.relative_residual < 1.01e-10 && cold.relative_residual < 1.01e-10
+  println(n.to_string()+","+cold.solution.iterations.to_string()+","+warm.solution.iterations.to_string()+","+
+          cold.relative_residual.to_string()+","+warm.relative_residual.to_string())
   Ok(())
 }

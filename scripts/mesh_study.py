@@ -1,4 +1,4 @@
-"""Verify archived cycles. Use --quick for the small graded CI case only."""
+"""Verify archived cycles. Use --quick for two small graded CI cases."""
 import csv
 import io
 import math
@@ -16,7 +16,7 @@ with (root / 'docs/refinement.csv').open() as file:
     for row in csv.DictReader(file):
         n, mode = int(row['nx']), row['mode']
         steps = round(5 / float(row['dt_s']))
-        if quick and (n, mode, steps) != (12, 'graded', 5):
+        if quick and (mode != 'graded' or n not in (12, 24) or steps != 5):
             continue
         output = subprocess.check_output(
             ['shiki', '--frontend', 'stage0', 'run', '--', mode, str(n), str(steps)],
@@ -28,5 +28,5 @@ with (root / 'docs/refinement.csv').open() as file:
                 raise ValueError(f'{mode} n={n} steps={steps} {name} {value} vs {row[name]}')
         print(f'{mode} n={n} steps={steps}: OK', flush=True)
         checked += 1
-if not checked:
-    raise SystemExit('no matching study rows')
+if not checked or (quick and checked != 2):
+    raise SystemExit('missing study rows')

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>連成計算で前回解と行列を再利用する | yoso 1.6</title>
+<link rel="stylesheet" href="style.css">
+<header><nav><a class="brand" href="./">△ yoso</a><a href="#cg">前回解</a><a href="#fracture">破壊</a><a href="#size">規模</a><a href="api.html">API</a></nav></header>
+<main>
+<p class="tag">YOSO 1.6.0　 /　 SHIKI v0.14.3</p>
+<h1>連成計算で前回解と行列を再利用する</h1>
+<p>電析と破壊を反復する <a href="coupled.html#check">亀裂入り試料の例</a> で、同じ 5 秒間の計算を比較しました。v1.6 では、収束判定に使った最後の計算結果をそのまま返します。破壊解析では、同じ要素行列を組み直す処理も減らしました。</p>
+<div class="viewer">
+<b>電析・破壊の連成例　実行時間の中央値</b>
+<figure>
+<svg viewBox="0 0 530 112" role="img" aria-label="v1.5.0 の 23.96 秒から v1.6 の 16.80 秒に短縮">
+<g font-size="18" fill="#142c35"><text x="0" y="34">v1.5.0</text><text x="0" y="86">v1.6</text>
+<rect x="78" y="10" width="345" height="34" fill="#647f88"/><rect x="78" y="62" width="242" height="34" fill="#02685d"/>
+<text x="433" y="34">23.96 秒</text><text x="330" y="86">16.80 秒</text></g>
+</svg>
+<figcaption>実行順を入れ替えて各 3 回測定し、中央値は約 30% 短縮しました。CLI の起動から終了までの時間です。実行環境や他の負荷で変動します。</figcaption>
+</figure>
+<table><thead><tr><th>条件</th><th>v1.5.0</th><th>v1.6</th></tr></thead><tbody>
+<tr><td>1 回目（秒）</td><td>24.55</td><td>14.65</td></tr>
+<tr><td>2 回目（秒）</td><td>21.65</td><td>16.80</td></tr>
+<tr><td>3 回目（秒）</td><td>23.96</td><td>19.04</td></tr>
+<tr><td>最終損傷</td><td>0.28620409</td><td>0.28620409</td></tr>
+<tr><td>累積電荷（mC/m）</td><td>−4.73130</td><td>−4.73130</td></tr></tbody></table>
+<p>Linux x86_64、stage0、縦横 24 分割の不等間隔メッシュ、1 秒刻みで 5 ステップ。ほかのメッシュ検証も並行実行しました。最終損傷の絶対差は約 2.1×10⁻¹² です。数値解の精度は別途 <a href="loading.html#mesh">空間・時間刻みの検証</a> で確認してください。</p>
+</div>
+<h2 id="cg">同じ自由度に前回解を渡す</h2>
+<p>同じ節点順の対称正定値系を繰り返し解く場合、<a href="api.html#sparse_solve_from">sparse_solve_from</a> に前回の値を渡します。次の例は荷重を少しだけ増やしています。</p>
+<pre>import yoso as y
+
+fn main() -&gt; Result[Unit,String] effects { Console } {
+  let m = y.rectangle(1.0,1.0,16,16)?
+  let k = Array.filled(512,1.0)
+  let bc = [y.fix(0,0.0),y.fix(288,0.0)]
+  let a = y.assemble(m,k,Array.filled(512,1.0))?
+  let first = y.sparse_solve(a,bc,1e-10,2000,true)?
+  let mut b = a.load
+  b[144] = b[144]+0.001
+  let next = y.System { stiffness: a.stiffness, load: b }
+  let x = y.sparse_solve_from(next,bc,first.solution.values,
+                              1e-10,2000,true)?
+  println(x.solution.iterations)
+  println(x.relative_residual)
+  Ok(())
+}</pre>
+<ul>
+<li>新しい拘束値を消去してから、自由度上で Aδ = b − Ax₀ を解きます。初期残差が許容範囲なら反復は 0 回、ゼロから始める場合以上に残差が大きければ初期解を破棄します。メッシュを変更したときは先に <a href="api.html#prolong">prolong</a> で節点場を移してください。</li>
+<li>補正方程式の許容値を換算し、元の自由度上の右辺を基準に判定します。最後に反力と残差を再計算します。引数末尾の true は IC(0) が失敗した場合に Jacobi で再試行する指定です。</li>
+</ul>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/large/src/main.shiki">large の warm モード</a>で局所荷重の変更を比較できます。65,536 自由度で反復数は 270 → 153 回、補正後の相対残差は約 9.07×10⁻¹¹ でした。前処理は毎回作ります。上の連成例とは別の測定です。</p>
+<h2 id="fracture">破壊解析で変わらない部分を保存する</h2>
+<p><a href="api.html#prepare_fracture">prepare_fracture</a> にメッシュ、破壊エネルギー、長さ尺度、完全破断節点を渡すと、AT2 の勾配項と集中質量項、対角位置を保持します。これらの条件が変わったら作り直してください。</p>
+<pre>let op = y.prepare_fracture(m,gc,length,seed)?
+let result = y.solve_fracture(op,driving,previous_damage)?</pre>
+<p>driving は要素ごとの引張エネルギー履歴です。<a href="api.html#solve_fracture">solve_fracture</a> は履歴に依存する対角項と右辺を毎回更新します。96 自由度以下は直接法、それより大きい系は前回解付き CG を使います。previous_damage は数値上の初期解です。不可逆性は確定済みの損傷に対して別に適用します。<a href="api.html#crack_step">crack_step</a> と <a href="api.html#unilateral_step">unilateral_step</a> はこの処理を内部で行います。</p>
+<p>独自の連成モデルでは <a href="api.html#couple_with">couple_with</a> が収束報告と最後の試行結果をまとめて返します。報告の values は最後の試行への入力です。出力には緩和前の濃度・電流・反力などを残せます。各試行には同じ確定状態を渡し、収束後に一度だけ履歴を進めます。</p>
+<h2 id="size">大きな配列を作る前に上限を確認する</h2>
+<p><a href="api.html#sparse_limits">sparse_limits</a> は Shiki v0.14.3 インタープリターの既知の上限を返します。行列の各次元は 262,144、入力項数は 2,097,152、指定可能な反復上限は 1,000,000 です。COO は重複を集約する前の項数で数えます。P1 三角形のスカラー系では 1 要素あたり 9 項、平面弾性系では 36 項です。</p>
+<pre>y.check_sparse_size(2*m.vertices().len(),36*m.cells().len())?</pre>
+<aside>これは既知の上限の事前検査です。実行環境の空きメモリ、前処理の成否、反復計算の作業量上限、求解の収束は別途確認してください。</aside>
+<h2>再現方法</h2>
+<pre>git clone --branch v1.5.0 https://github.com/ks250206/yoso baseline
+git clone --branch v1.6.0 https://github.com/ks250206/yoso current
+cd current
+python3 scripts/bench_reuse.py ../baseline
+(cd examples/large &amp;&amp; shiki --frontend stage0 run -- 256 warm)
+python3 scripts/mesh_study.py --quick</pre>
+<p>短縮版は不等間隔 12・24 分割を照合します。全条件の検証は <code>--quick</code> を外してください。実行時間のほかに、電荷、金属相分率、初期・最終損傷、損傷増分を比較します。</p>
+<footer><a href="./">全例題へ</a>　·　<a href="https://github.com/ks250206/yoso/blob/main/docs/shiki-notes.md">Shiki 本体への提案</a>　·　<a href="api.html">公開 API</a></footer>
+</main></html>

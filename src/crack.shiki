@@ -70,16 +70,17 @@ fn driving(m: fem.Mesh, a: Brittle, old: CrackState, u: solid.Solid) -> Result[A
   Ok(h)
 }
 
-fn damage_map(m: fem.Mesh, a: Brittle, old: CrackState, load: Array[F64],
-              fixed: Array[fem.Fixed], d: Array[F64]) -> Result[Array[F64],String] {
+struct Trial { next: Array[F64], body: solid.Solid, history: Array[F64] }
+
+fn damage_map(op: phase.FractureOperator, m: fem.Mesh, a: Brittle, old: CrackState, load: Array[F64],
+              fixed: Array[fem.Fixed], d: Array[F64]) -> Result[Trial,String] {
   let body = balance(m,a,load,fixed,d)?
-  let mut h = driving(m,a,old,body)?
+  let history = driving(m,a,old,body)?
+  let mut h = history
   for i in 0..<h.len() { h[i] = h[i]*(1.0-a.residual) }
-  let mut seed: Array[Int] = []
-  for i in 0..<d.len() { if old.damage[i] == 1.0 { seed = seed.push(i) } }
-  let mut next = phase.fracture_seeded(m,h,a.gc,a.length,seed)?
+  let mut next = phase.solve_fracture(op,h,d)?.values
   for i in 0..<d.len() { next[i] = next[i].max(old.damage[i]).min(1.0) }
-  Ok(next)
+  Ok(Trial { next: next, body: body, history: history })
 }
 
 /// Staggered hybrid AT2 for plane strain or 3D solids. Spectral tensile driving, isotropic elastic degradation.
@@ -92,9 +93,12 @@ pub fn crack_step(m: fem.Mesh, a: Brittle, old: CrackState, load: Array[F64], fi
   for v in old.damage { if !(v >= 0.0 && v <= 1.0) { return Err("invalid damage") } }
   for v in old.history { if !(v >= 0.0 && v.is_finite()) { return Err("invalid history") } }
   for mat in a.materials { if mat.poisson < 0.0 { return Err("expected nonnegative Poisson ratio") } }
-  let f = fn(d: Array[F64]) { damage_map(m,a,old,load,fixed,d) }
-  let fp = nl.couple(old.damage,relaxation,tol,f)?
-  let body = balance(m,a,load,fixed,fp.values)?
-  let state = CrackState { damage: fp.values, history: driving(m,a,old,body)? }
+  let mut seed: Array[Int] = []
+  for i in 0..<old.damage.len() { if old.damage[i] == 1.0 { seed = seed.push(i) } }
+  let op = phase.prepare_fracture(m,a.gc,a.length,seed)?
+  let f = fn(d: Array[F64]) { damage_map(op,m,a,old,load,fixed,d) }
+  let (fp,end) = nl.couple_with(old.damage,relaxation,tol,f,fn(t: Trial) { t.next })?
+  let body = end.body
+  let state = CrackState { damage: fp.values, history: end.history }
   Ok(CrackResult { state: state, body: body, feedback: fp })
 }

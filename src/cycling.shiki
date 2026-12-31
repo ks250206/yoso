@@ -55,12 +55,6 @@ fn advance(m: fem.Mesh, a: CycleModel, old: CycleState, bias: F64, dt: F64, etol
   Ok(Trial { reaction: r, mechanics: mech })
 }
 
-fn update(m: fem.Mesh, a: CycleModel, old: CycleState, bias: F64, dt: F64, etol: nl.Tolerance,
-          mtol: nl.Tolerance, d: Array[F64]) -> Result[Array[F64],String] {
-  let t = advance(m,a,old,bias,dt,etol,mtol,d)?
-  Ok(t.mechanics.state.damage)
-}
-
 /// Iterate the diffuse reaction area and swelling-driven fracture to convergence.
 /// The returned charge is cumulative, positive on dissolution.
 pub fn cycle_step(m: fem.Mesh, a: CycleModel, old: CycleState, bias: F64, dt: F64, relaxation: F64,
@@ -72,9 +66,9 @@ pub fn cycle_step(m: fem.Mesh, a: CycleModel, old: CycleState, bias: F64, dt: F6
     return Err("invalid cycle model or time")
   }
   for v in a.reference { if !(v >= 0.0 && v <= 1.0) { return Err("invalid reference metal fraction") } }
-  let f = fn(d: Array[F64]) { update(m,a,old,bias,dt,etol,mtol,d) }
-  let fp = nl.couple(old.fracture.damage,relaxation,outer,f)?
-  let trial = advance(m,a,old,bias,dt,etol,mtol,fp.values)?
+  let f = fn(d: Array[F64]) { advance(m,a,old,bias,dt,etol,mtol,d) }
+  let field = fn(t: Trial) { t.mechanics.state.damage }
+  let (fp,trial) = nl.couple_with(old.fracture.damage,relaxation,outer,f,field)?
   let r = trial.reaction
   let state = CycleState { deposit: r.state, fracture: trial.mechanics.state, time: old.time+dt,
                            charge: old.charge+r.charge }

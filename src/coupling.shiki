@@ -39,11 +39,6 @@ pub fn sweep(problem: CellProblem, t: Array[F64], initial: Array[F64], tol: nl.T
   Ok((electric,heat))
 }
 
-fn temperatures(problem: CellProblem, t: Array[F64], initial: Array[F64], tol: nl.Tolerance) -> Result[Array[F64],String] {
-  let (_, heat) = sweep(problem,t,initial,tol)?
-  Ok(heat.values)
-}
-
 /// Steady electrical/thermal fixed point. Both bulk and interfacial heat
 /// enter the thermal solve. The full irreversible interface heat is retained.
 pub fn electrothermal(problem: CellProblem, initial_v: Array[F64], initial_t: Array[F64],
@@ -51,8 +46,12 @@ pub fn electrothermal(problem: CellProblem, initial_v: Array[F64], initial_t: Ar
   if problem.materials.len() != problem.domain.cells().len() || initial_t.len() != problem.domain.vertices().len() {
     return Err("invalid coupled problem shape")
   }
-  let update = fn(t: Array[F64]) { temperatures(problem,t,initial_v,electric_tol) }
-  let feedback = nl.couple(initial_t,relaxation,thermal_tol,update)?
-  let (electric,heat) = sweep(problem,feedback.values,initial_v,electric_tol)?
+  let update = fn(t: Array[F64]) { sweep(problem,t,initial_v,electric_tol) }
+  let field = fn(pair: (el.Electric,fem.Field)) {
+    let (_,heat) = pair
+    heat.values
+  }
+  let (feedback,result) = nl.couple_with(initial_t,relaxation,thermal_tol,update,field)?
+  let (electric,heat) = result
   Ok(Electrothermal { electric: electric, heat: heat, feedback: feedback })
 }

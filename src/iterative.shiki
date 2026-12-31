@@ -8,11 +8,46 @@ pub struct Iterative {
 
 /// Incomplete Cholesky CG with optional Jacobi fallback. Work stays in CSR.
 pub fn sparse_solve(sys: fem.System, fixed: Array[fem.Fixed], tol: F64, limit: Int, fallback: Bool) -> Result[Iterative,String] {
+  solve_cg(sys,fixed,[],tol,limit,fallback)
+}
+
+/// Start CG from a previous nodal field. Constrained entries are replaced by
+/// the current boundary values. The tolerance is relative to the free RHS, not
+/// the correction RHS. A guess no better than zero is discarded.
+pub fn sparse_solve_from(sys: fem.System, fixed: Array[fem.Fixed], previous: Array[F64],
+                         tol: F64, limit: Int, fallback: Bool) -> Result[Iterative,String] {
+  if previous.len() != sys.load.len() { return Err("initial solution size mismatch") }
+  for v in previous { if !v.is_finite() { return Err("non-finite initial solution") } }
+  solve_cg(sys,fixed,previous,tol,limit,fallback)
+}
+
+// Scaled sum of squares avoids losing the residual on very small SI systems.
+fn norm(x: Array[F64]) -> F64 {
+  let mut scale = 0.0
+  let mut sum = 0.0
+  for v in x {
+    let a = v.abs()
+    if a > scale {
+      let r = scale/a
+      sum = 1.0+sum*r*r
+      scale = a
+    } else if a > 0.0 {
+      let r = a/scale
+      sum += r*r
+    }
+  }
+  scale*sum.sqrt()
+}
+
+fn solve_cg(sys: fem.System, fixed: Array[fem.Fixed], previous: Array[F64],
+            tol: F64, limit: Int, fallback: Bool) -> Result[Iterative,String] {
   let a = sys.stiffness
   let n = a.rows
-  if n < 1 || n != a.cols || sys.load.len() != n || !(tol > 0.0 && tol < 1.0) || limit < 1 || limit > 1000000 {
-    return Err("invalid sparse system or solver options")
-  }
+  if n < 1 || n != a.cols || sys.load.len() != n { return Err("expected square matrix matching RHS") }
+  if !(tol > 0.0 && tol < 1.0) { return Err("CG relative tolerance must be in (0,1)") }
+  fem.check_sparse_size(n,a.values.len())?
+  let cap = fem.sparse_limits().iterations
+  if limit < 1 || limit > cap { return Err("CG iteration limit "+limit.to_string()+" outside 1.."+cap.to_string()) }
   let mut locked = Array.filled(n,false)
   let mut prescribed = Array.filled(n,0.0)
   for bc in fixed {
@@ -37,30 +72,57 @@ pub fn sparse_solve(sys: fem.System, fixed: Array[fem.Fixed], tol: F64, limit: I
     if locked[i] { rhs[i] = 0.0 }
   }
   let k = sp.csr(n,n,a.offsets,a.columns,entries)?
-  let mut ic = true
-  let sol = match sp.cg(k,rhs,tol,limit,sp.Preconditioner.IC0) {
-    Ok(v) => v,
-    Err(message) => {
-      if !fallback { return Err(message) }
-      ic = false
-      sp.cg(k,rhs,tol,limit,sp.Preconditioner.Jacobi)?
-    },
-  }
-  let mut values = sol.x
-  for bc in fixed { values[bc.dof] = bc.value }
-  let mut reactions = sp.mul(a,values)?
-  let mut scale = 0.0
-  let mut defect = 0.0
-  for i in 0..<n {
-    reactions[i] = reactions[i]-sys.load[i]
-    if !locked[i] {
-      scale += rhs[i]*rhs[i]
-      defect += reactions[i]*reactions[i]
+  let scale = norm(rhs)
+  if !scale.is_finite() { return Err("non-finite free RHS norm") }
+  let mut values = Array.filled(n,0.0)
+  let mut target = tol
+  let mut solve = scale > 0.0
+  let mut source = rhs
+  if solve && previous.len() != 0 {
+    let mut guess = previous
+    for bc in fixed { guess[bc.dof] = 0.0 }
+    // Discard an unusable guess (including overflow in A*x0).
+    match sp.mul(k,guess) {
+      Ok(product) => {
+        let mut r = rhs
+        for i in 0..<n { r[i] = rhs[i]-product[i] }
+        let relative = norm(r)/scale
+        if relative < 1.0 {
+          values = guess
+          source = r
+          if relative <= tol { solve = false }
+          else { target = (tol/relative).min(0.9999999999999999) }
+        }
+      },
+      Err(_) => {},
     }
   }
-  let rel = defect.sqrt()/scale.sqrt().max(1e-300)
+  let mut ic = false
+  let mut iterations = 0
+  if solve {
+    ic = true
+    let sol = match sp.cg(k,source,target,limit,sp.Preconditioner.IC0) {
+      Ok(v) => v,
+      Err(message) => {
+        if !fallback { return Err(message) }
+        ic = false
+        sp.cg(k,source,target,limit,sp.Preconditioner.Jacobi)?
+      },
+    }
+    iterations = sol.iterations
+    for i in 0..<n { values[i] = values[i]+sol.x[i] }
+  }
+  for bc in fixed { values[bc.dof] = bc.value }
+  let mut reactions = sp.mul(a,values)?
+  let mut defect = Array.filled(n,0.0)
+  for i in 0..<n {
+    reactions[i] = reactions[i]-sys.load[i]
+    if !reactions[i].is_finite() { return Err("non-finite reaction") }
+    if !locked[i] { defect[i] = reactions[i] }
+  }
+  let rel = if scale == 0.0 { norm(defect) } else { norm(defect)/scale }
   if !rel.is_finite() || rel > 10.0*tol { return Err("true residual exceeds tolerance") }
-  let result = fem.Solution { values: values, reactions: reactions, iterations: sol.iterations }
+  let result = fem.Solution { values: values, reactions: reactions, iterations: iterations }
   Ok(Iterative { solution: result, relative_residual: rel, used_ic0: ic })
 }
 

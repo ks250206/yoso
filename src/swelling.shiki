@@ -50,12 +50,6 @@ pub fn loaded_sweep(problem: Swelling, old: mech.MechanicalState, c0: Array[F64]
   Ok((body,updated))
 }
 
-fn feedback(problem: Swelling, old: mech.MechanicalState, c0: Array[F64], trial: Array[F64],
-            tol: nl.Tolerance) -> Result[Array[F64],String] {
-  let (_,updated) = sweep(problem,old,c0,trial,tol)?
-  Ok(updated)
-}
-
 pub fn swelling_step(problem: Swelling, old: mech.MechanicalState, c0: Array[F64], relaxation: F64,
                      force_tol: nl.Tolerance, concentration_tol: nl.Tolerance) -> Result[ChemoMechanical,String] {
   let m = problem.load.domain
@@ -65,8 +59,12 @@ pub fn swelling_step(problem: Swelling, old: mech.MechanicalState, c0: Array[F64
        problem.reference_c >= 0.0 && problem.reference_c.is_finite() && problem.charge.is_finite()) {
     return Err("invalid chemical input")
   }
-  let update = fn(x: Array[F64]) { feedback(problem,old,c0,x,force_tol) }
-  let fp = nl.couple(c0,relaxation,concentration_tol,update)?
-  let (body,c) = sweep(problem,old,c0,fp.values,force_tol)?
+  let update = fn(x: Array[F64]) { sweep(problem,old,c0,x,force_tol) }
+  let field = fn(pair: (mech.Mechanics,Array[F64])) {
+    let (_,c) = pair
+    c
+  }
+  let (fp,result) = nl.couple_with(c0,relaxation,concentration_tol,update,field)?
+  let (body,c) = result
   Ok(ChemoMechanical { mechanics: body, concentration: c, feedback: fp })
 }

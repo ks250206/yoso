@@ -83,9 +83,8 @@ pub fn pnp_step(m: fem.Mesh, a: Electrolyte, old: Array[Array[F64]], dt: F64,
     for v in old[j] { x = x.push(v) }
   }
   let f = fn(trial: Array[F64]) { sweep(m,base.stiffness,a,old,dt,trial) }
-  let fp = nl.couple(x,relaxation,tol,f)?
-  // Return the unrelaxed transport solution to retain the source balance.
-  let c = sweep(m,base.stiffness,a,old,dt,fp.values)?
+  // Retain the unrelaxed transport solution for the source balance.
+  let (fp,c) = nl.couple_with(x,relaxation,tol,f,fn(v: Array[F64]) { v })?
   if a.sites > 0.0 {
     for i in 0..<n {
       let mut total = 0.0

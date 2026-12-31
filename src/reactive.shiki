@@ -93,10 +93,6 @@ fn sweep(m: fem.Mesh, a: Reactor, s: SolutionState, b: Drive, x: Array[F64]) -> 
   Ok(Sweep { c: ec.sweep(m,b.poisson,adjusted,s.ions,b.dt,x)?, current: current })
 }
 
-fn concentrations(m: fem.Mesh, a: Reactor, s: SolutionState, b: Drive, x: Array[F64]) -> Result[Array[F64],String] {
-  Ok(sweep(m,a,s,b,x)?.c)
-}
-
 /// PNP and activity-dependent Butler-Volmer with Faraday-consistent phase change.
 /// defect is the signed molar balance per species including external sources.
 pub fn reactive_step(m: fem.Mesh, a: Reactor, old: SolutionState, stress: Array[F64], damage: Array[F64],
@@ -140,9 +136,8 @@ pub fn reactive_step(m: fem.Mesh, a: Reactor, old: SolutionState, stress: Array[
     shift[i] = bias+a.volume*(ku[i]/w[i]+2.0*a.barrier*u*(1.0-u)*(1.0-2.0*u))/nf
   }
   let b = Drive { mass: w, shift: shift, stress: stress, damage: damage, poisson: psi.stiffness, dt: dt }
-  let f = fn(c: Array[F64]) { concentrations(m,a,old,b,c) }
-  let fp = nl.couple(x,relax,tol,f)?
-  let final_sweep = sweep(m,a,old,b,fp.values)?
+  let f = fn(c: Array[F64]) { sweep(m,a,old,b,c) }
+  let (fp,final_sweep) = nl.couple_with(x,relax,tol,f,fn(r: Sweep) { r.c })?
   let mut metal = old.metal
   let mut charge = 0.0
   for i in 0..<n {

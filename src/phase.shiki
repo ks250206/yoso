@@ -101,26 +101,71 @@ pub fn fracture_phase(m: fem.Mesh, driving: Array[F64], gc: F64, length: F64) ->
 
 /// Hold fully fractured nodes at d=1 when solving the damage equation.
 pub fn fracture_seeded(m: fem.Mesh, driving: Array[F64], gc: F64, length: F64, seed: Array[Int]) -> Result[Array[F64],String] {
+  let op = prepare_fracture(m,gc,length,seed)?
+  Ok(damage_system(op,driving)?.solve(op.fixed)?.values)
+}
+
+/// Constant AT2 gradient and mass terms, including the locations of the diagonal.
+/// Rebuild when the mesh, material constants or fully broken nodes change.
+pub struct FractureOperator {
+  mesh: fem.Mesh, stiffness: sp.CSR, diagonal: Array[Int], fixed: Array[fem.Fixed],
+}
+
+pub fn prepare_fracture(m: fem.Mesh, gc: F64, length: F64, seed: Array[Int]) -> Result[FractureOperator,String] {
+  if !(gc > 0.0 && gc.is_finite() && length > 0.0 && length.is_finite()) { return Err("invalid fracture constants") }
   let mut fixed: Array[fem.Fixed] = []
-  for i in seed { fixed = fixed.push(fem.fix(i,1.0)) }
-  let count = m.cells().len()
-  if driving.len() != count || !(gc > 0.0 && length > 0.0) { return Err("invalid fracture data") }
-  let base = fem.assemble(m,Array.filled(count,gc*length),Array.filled(count,0.0))?
-  let a = base.stiffness
-  let cells = m.cells()
-  let mut b = base.load
-  let mut data = a.values
-  for t in 0..<count {
-    if !(driving[t] >= 0.0 && driving[t].is_finite()) { return Err("negative tensile energy") }
-    let e = cells[t]
-    for i in e.nodes { b[i] = b[i]+2.0*driving[t]*e.measure/e.nodes.len().to_f64() }
+  let mut marked = Array.filled(m.vertices().len(),false)
+  for i in seed {
+    if i < 0 || i >= marked.len() || marked[i] { return Err("invalid fracture seed") }
+    marked[i] = true
+    fixed = fixed.push(fem.fix(i,1.0))
   }
+  let count = m.cells().len()
+  let a = fem.assemble(m,Array.filled(count,gc*length),Array.filled(count,0.0))?.stiffness
   let w = weights(m)
+  let mut data = a.values
+  let mut diagonal: Array[Int] = []
   for i in 0..<a.rows {
     for j in a.offsets[i]..<a.offsets[i+1] {
-      if a.columns[j] == i { data[j] = data[j]+gc*w[i]/length+b[i] }
+      if a.columns[j] == i {
+        diagonal = diagonal.push(j)
+        data[j] = data[j]+gc*w[i]/length
+      }
     }
+    if diagonal.len() != i+1 { return Err("missing fracture diagonal") }
   }
-  let sys = fem.System { stiffness: sp.csr(a.rows,a.cols,a.offsets,a.columns,data)?, load: b }
-  Ok(sys.solve(fixed)?.values)
+  let k = sp.csr(a.rows,a.cols,a.offsets,a.columns,data)?
+  Ok(FractureOperator { mesh: m, stiffness: k, diagonal: diagonal, fixed: fixed })
+}
+
+// The current history contributes only a diagonal and the matching RHS.
+// Never accumulate history into the prepared matrix across rejected trials.
+fn damage_system(op: FractureOperator, driving: Array[F64]) -> Result[fem.System,String] {
+  let cells = op.mesh.cells()
+  if driving.len() != cells.len() { return Err("expected one energy per cell") }
+  let a = op.stiffness
+  let mut b = Array.filled(a.rows,0.0)
+  for t in 0..<cells.len() {
+    if !(driving[t] >= 0.0 && driving[t].is_finite()) { return Err("negative tensile energy") }
+    let e = cells[t]
+    let load = 2.0*driving[t]*e.measure/e.nodes.len().to_f64()
+    for i in e.nodes { b[i] = b[i]+load }
+  }
+  let mut data = a.values
+  for i in 0..<a.rows {
+    let j = op.diagonal[i]
+    data[j] = data[j]+b[i]
+  }
+  Ok(fem.System { stiffness: sp.csr(a.rows,a.cols,a.offsets,a.columns,data)?, load: b })
+}
+
+/// Solve the prepared AT2 equation. Previous damage is a numerical initial
+/// guess only. Apply irreversibility against the committed state separately.
+pub fn solve_fracture(op: FractureOperator, driving: Array[F64], previous: Array[F64]) -> Result[fem.Solution,String] {
+  if previous.len() != op.stiffness.rows { return Err("damage size mismatch") }
+  for v in previous { if !(v >= 0.0 && v <= 1.0) { return Err("invalid previous damage") } }
+  let sys = damage_system(op,driving)?
+  if previous.len() <= 96 { return sys.solve(op.fixed) }
+  let limit = fem.cg_limit(previous.len())
+  Ok(iterative.sparse_solve_from(sys,op.fixed,previous,1e-12,limit,true)?.solution)
 }

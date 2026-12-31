@@ -57,16 +57,16 @@ fn balance(step: mech.LoadStep, a: FractureLaw, old: mech.MechanicalState, initi
   Ok(Fields { body: result, history: history, energy: Energy { stored: energy, surface: surface, contact: contact } })
 }
 
-fn sweep(step: mech.LoadStep, a: FractureLaw, old: mech.MechanicalState, initial: crack.CrackState,
-         d: Array[F64], tol: nl.Tolerance) -> Result[Array[F64],String] {
+struct Trial { next: Array[F64], fields: Fields }
+
+fn sweep(op: phase.FractureOperator, step: mech.LoadStep, a: FractureLaw, old: mech.MechanicalState, initial: crack.CrackState,
+         d: Array[F64], tol: nl.Tolerance) -> Result[Trial,String] {
   let fields = balance(step,a,old,initial,d,tol)?
   let mut h = fields.history
   for i in 0..<h.len() { h[i] = h[i]*(1.0-a.residual) }
-  let mut seed: Array[Int] = []
-  for i in 0..<d.len() { if initial.damage[i] == 1.0 { seed = seed.push(i) } }
-  let mut next = phase.fracture_seeded(step.domain,h,a.gc,a.length,seed)?
+  let mut next = phase.solve_fracture(op,h,d)?.values
   for i in 0..<d.len() { next[i] = next[i].max(initial.damage[i]).min(1.0) }
-  Ok(next)
+  Ok(Trial { next: next, fields: fields })
 }
 
 /// AT2 with a volumetric/deviatoric split, effective-stress plasticity and
@@ -77,9 +77,12 @@ pub fn unilateral_step(step: mech.LoadStep, a: FractureLaw, old: mech.Mechanical
      !(a.gc > 0.0 && a.length > 0.0 && a.residual > 0.0 && a.residual < 1.0) { return Err("invalid fracture data") }
   for v in initial.damage { if !(v >= 0.0 && v <= 1.0) { return Err("invalid damage") } }
   for v in initial.history { if !(v >= 0.0 && v.is_finite()) { return Err("invalid fracture history") } }
-  let f = fn(d: Array[F64]) { sweep(step,a,old,initial,d,tol) }
-  let fp = nl.couple(initial.damage,relax,outer,f)?
-  let end = balance(step,a,old,initial,fp.values,tol)?
+  let mut seed: Array[Int] = []
+  for i in 0..<initial.damage.len() { if initial.damage[i] == 1.0 { seed = seed.push(i) } }
+  let op = phase.prepare_fracture(step.domain,a.gc,a.length,seed)?
+  let f = fn(d: Array[F64]) { sweep(op,step,a,old,initial,d,tol) }
+  let (fp,result) = nl.couple_with(initial.damage,relax,outer,f,fn(t: Trial) { t.next })?
+  let end = result.fields
   let state = crack.CrackState { damage: fp.values, history: end.history }
   Ok(Unilateral { mechanics: end.body, fracture: state, energy: end.energy, feedback: fp })
 }

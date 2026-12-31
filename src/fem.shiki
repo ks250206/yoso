@@ -77,6 +77,32 @@ pub struct Fixed { pub dof: Int, pub value: F64 }
 
 pub fn fix(dof: Int, value: F64) -> Fixed { Fixed { dof: dof, value: value } }
 
+/// Static Shiki v0.14.3 interpreter limits. Entries count all COO contributions
+/// before duplicate summation, or the stored entries for CSR.
+pub struct SparseLimits { pub dimension: Int, pub entries: Int, pub iterations: Int }
+
+pub fn sparse_limits() -> SparseLimits {
+  SparseLimits { dimension: 262144, entries: 2097152, iterations: 1000000 }
+}
+
+/// Check a square system before allocating triplets. This does not estimate
+/// factor fill, memory availability or the solver's independent work budget.
+pub fn check_sparse_size(dofs: Int, entries: Int) -> Result[Unit,String] {
+  let cap = sparse_limits()
+  if dofs < 1 || dofs > cap.dimension {
+    return Err("sparse DOFs "+dofs.to_string()+" outside 1.."+cap.dimension.to_string())
+  }
+  if entries < 0 || entries > cap.entries {
+    return Err("sparse entries "+entries.to_string()+" outside 0.."+cap.entries.to_string())
+  }
+  Ok(())
+}
+
+pub fn cg_limit(n: Int) -> Int {
+  let cap = sparse_limits().iterations
+  if n > cap/4 { cap } else { 4*n }
+}
+
 /// CSR stiffness and consistent load, before boundary conditions.
 pub struct System { pub stiffness: sp.CSR, pub load: Array[F64] }
 
@@ -144,7 +170,7 @@ impl System {
       if nonzero {
         let k = sp.csr(n, n, a.offsets, a.columns, entries)?
         // Shiki v0.14.3 rejects max_iter above 1,000,000 even for a one-step solve.
-        let limit = if n > 250000 { 1000000 } else { 4*n }
+        let limit = cg_limit(n)
         let sol = sp.cg(k, b, 1e-10, limit, sp.Preconditioner.Jacobi)?
         if !(sol.relative_residual <= 1e-9) { return Err("CG did not converge") }
         x = sol.x
@@ -169,6 +195,8 @@ pub fn assemble(m: Mesh, coefficient: Array[F64], source: Array[F64]) -> Result[
   if coefficient.len() != m.elements.len() || source.len() != m.elements.len() {
     return Err("expected one coefficient and source per cell")
   }
+  let local = m.dim+1
+  check_sparse_size(n,m.elements.len()*local*local)?
   let mut rows: Array[Int] = []
   let mut cols: Array[Int] = []
   let mut k: Array[F64] = []
