@@ -1,0 +1,56 @@
+import yoso as y
+
+// Compare the same notched sample with and without damage feedback.
+fn run_cycle(gain: F64) -> Result[Unit,String] effects { Console } {
+  let m = y.rectangle(6e-6,6e-6,6,6)?
+  let pts = m.vertices()
+  let n = pts.len()
+  let count = m.cells().len()
+  let mut seed = Array.filled(n,0.0)
+  let mut damage = Array.filled(n,0.0)
+  let mut support = [y.fix(1,0.0)]
+  let mut bc: Array[y.Fixed] = []
+  for i in 0..<n {
+    let x = pts[i].x*1e6
+    let h = pts[i].y*1e6
+    let bump = (-0.5*(x-3.0)*(x-3.0)).exp()
+    seed[i] = 1.0/(1.0+((h-1.5-bump)*2.0).exp())
+    if (x-3.0).abs() < 0.01 && h < 3.1 { damage[i] = 1.0 }
+    if x < 0.1 || x > 5.9 { support = support.push(y.fix(2*i,0.0005*pts[i].x)) }
+    if h > 5.9 { bc = bc.push(y.fix(i,0.0)) }
+  }
+  let mat = y.Material { young: 5e10, poisson: 0.25, free_strain: 0.0 }
+  let body = y.Brittle { materials: Array.filled(count,mat), gc: 5.0, length: 1.5e-6, residual: 0.001 }
+  let initial = y.CrackState { damage: damage, history: Array.filled(count,0.0) }
+  let load = Array.filled(2*n,0.0)
+  let pre = y.crack_step(m,body,initial,load,support,1.0,y.tolerance())?
+  let law = y.Kinetics { exchange: 100.0, alpha: 0.5, electrons: 1, activation: 0.0, reference: 300.0 }
+  let cell = y.Plating { law: law, temperature: 300.0, reference: 2e4, volume: 1.3e-5,
+    width: 3e-6, gradient: 1e-6, barrier: 2e6, enhancement: Array.filled(n,1.0),
+    conductivity: Array.filled(count,0.04), diffusion: Array.filled(count,1e-12), fixed: bc }
+  let a = y.CycleModel { cell: cell, body: body, reference: seed, gain: gain, expansion: 0.1,
+                         load: load, supports: support }
+  let s = y.Deposit { metal: seed, ions: Array.filled(n,cell.reference), potential: Array.filled(n,0.0) }
+  let mut old = y.CycleState { deposit: s, fracture: pre.state, time: 0.0, charge: 0.0 }
+  let total = y.inventory(m,s,cell.volume)?
+  let etol = y.Tolerance { absolute: 1e-13, relative: 1e-9, limit: 30 }
+  let tol = y.Tolerance { absolute: 1e-7, relative: 0.0, limit: 60 }
+  for step in 0..<8 {
+    let bias = if step < 5 { -0.04 } else { 0.04 }
+    let r = y.cycle_step(m,a,old,bias,1.0,1.0,etol,tol,tol)?
+    let error = r.inventory/total-1.0
+    assert error.abs() < 1e-9 && bias*r.reaction.charge > 0.0
+    for i in 0..<n { assert r.state.fracture.damage[i] >= old.fracture.damage[i] }
+    old = r.state
+    println(gain.to_string()+","+old.time.to_string()+","+bias.to_string()+","+old.charge.to_string()+","+
+            old.deposit.metal[24].to_string()+","+old.fracture.damage[31].to_string()+","+
+            error.to_string()+","+r.feedback.iterations.to_string()+","+r.feedback.mismatch.to_string())
+  }
+  Ok(())
+}
+
+fn main() -> Result[Unit,String] effects { Console } {
+  println("gain,time_s,bias_V,charge_C_per_m,metal_at_3_3,damage_at_3_4,inventory_error,iterations,defect")
+  run_cycle(0.0)?
+  run_cycle(1.5)
+}

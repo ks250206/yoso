@@ -1,0 +1,30 @@
+import yoso as y
+// Uniaxial strain with nu=0. Only face-normal displacement is prescribed.
+fn main() -> Result[Unit,String] effects { Console } {
+  let m = y.cuboid(1.0,1.0,1.0,2,2,2)?
+  let pts = m.vertices()
+  let mat = y.Material { young: 100.0, poisson: 0.0, free_strain: 0.0 }
+  let a = y.Brittle { materials: Array.filled(m.cells().len(),mat), gc: 1.0, length: 0.25, residual: 0.01 }
+  let mut state = y.CrackState { damage: Array.filled(pts.len(),0.0), history: Array.filled(m.cells().len(),0.0) }
+  println("strain,damage,exact,force")
+  for dz in [-0.01,0.02,0.05,0.1,0.0] {
+    let mut fixed: Array[y.Fixed] = []
+    for i in 0..<pts.len() {
+      let p = pts[i]
+      if p.x == 0.0 { fixed = fixed.push(y.fix(3*i,0.0)) }
+      if p.y == 0.0 { fixed = fixed.push(y.fix(3*i+1,0.0)) }
+      if p.z == 0.0 || p.z == 1.0 { fixed = fixed.push(y.fix(3*i+2,p.z*dz)) }
+    }
+    let r = y.crack_step(m,a,state,Array.filled(3*pts.len(),0.0),fixed,1.0,y.tolerance())?
+    let load = 99.0*dz.max(0.0)*dz.max(0.0)
+    let exact = state.damage[13].max(load/(4.0+load))
+    let mut force = 0.0
+    for i in 0..<pts.len() {
+      if pts[i].z == 1.0 { force += r.body.reactions[3*i+2] }
+      assert (r.state.damage[i]-exact).abs() < 1e-8
+    }
+    state = r.state
+    println(dz.to_string()+","+state.damage[13].to_string()+","+exact.to_string()+","+force.to_string())
+  }
+  Ok(())
+}

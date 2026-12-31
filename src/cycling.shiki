@@ -1,0 +1,86 @@
+import plating
+import crack
+import fem
+import solid
+import forms
+import nonlinear as nl
+
+/// Eigenstrain per unit metal fraction and reaction area gain per unit damage.
+/// reference is the stress-free nodal metal fraction, kept fixed across cycles.
+pub struct CycleModel {
+  pub cell: plating.Plating, pub body: crack.Brittle, pub reference: Array[F64],
+  pub expansion: F64, pub gain: F64, pub load: Array[F64], pub supports: Array[fem.Fixed],
+}
+pub struct CycleState {
+  pub deposit: plating.Deposit, pub fracture: crack.CrackState, pub time: F64, pub charge: F64,
+}
+pub struct CycleResult {
+  pub state: CycleState, pub reaction: plating.PlatingResult, pub mechanics: crack.CrackResult,
+  pub feedback: nl.Coupled, pub inventory: F64, pub balance: F64,
+}
+
+/// Total mobile plus metallic moles (per metre of depth in 2D).
+pub fn inventory(m: fem.Mesh, s: plating.Deposit, volume: F64) -> Result[F64,String] {
+  if !(volume > 0.0 && volume.is_finite()) { return Err("invalid molar volume") }
+  let amount = forms.integral(m,s.ions)?+forms.integral(m,s.metal)?/volume
+  if !amount.is_finite() { return Err("non-finite inventory") }
+  Ok(amount)
+}
+
+struct Trial { reaction: plating.PlatingResult, mechanics: crack.CrackResult }
+
+// All nonlinear trials restart from the same time, charge and damage history.
+fn advance(m: fem.Mesh, a: CycleModel, old: CycleState, bias: F64, dt: F64, etol: nl.Tolerance,
+           mtol: nl.Tolerance, d: Array[F64]) -> Result[Trial,String] {
+  let p = a.cell
+  let mut access = p.enhancement
+  for i in 0..<d.len() { access[i] = access[i]*(1.0+a.gain*d[i]) }
+  let cell = plating.Plating { law: p.law, temperature: p.temperature, reference: p.reference,
+    volume: p.volume, width: p.width, gradient: p.gradient, barrier: p.barrier, enhancement: access,
+    conductivity: p.conductivity, diffusion: p.diffusion, fixed: p.fixed }
+  let r = plating.plating_step(m,cell,old.deposit,bias,dt,etol)?
+  let cells = m.cells()
+  let mut materials = a.body.materials
+  for j in 0..<cells.len() {
+    let e = cells[j]
+    let mat = a.body.materials[j]
+    let mut strain = mat.free_strain
+    for i in e.nodes {
+      strain += a.expansion*(r.state.metal[i]-a.reference[i])/e.nodes.len().to_f64()
+    }
+    materials[j] = solid.Material { young: mat.young, poisson: mat.poisson, free_strain: strain }
+  }
+  let body = crack.Brittle { materials: materials, gc: a.body.gc, length: a.body.length, residual: a.body.residual }
+  let mech = crack.crack_step(m,body,old.fracture,a.load,a.supports,1.0,mtol)?
+  Ok(Trial { reaction: r, mechanics: mech })
+}
+
+fn update(m: fem.Mesh, a: CycleModel, old: CycleState, bias: F64, dt: F64, etol: nl.Tolerance,
+          mtol: nl.Tolerance, d: Array[F64]) -> Result[Array[F64],String] {
+  let t = advance(m,a,old,bias,dt,etol,mtol,d)?
+  Ok(t.mechanics.state.damage)
+}
+
+/// Iterate the diffuse reaction area and swelling-driven fracture to convergence.
+/// The returned charge is cumulative, positive on dissolution.
+pub fn cycle_step(m: fem.Mesh, a: CycleModel, old: CycleState, bias: F64, dt: F64, relaxation: F64,
+                  etol: nl.Tolerance, mtol: nl.Tolerance, outer: nl.Tolerance) -> Result[CycleResult,String] {
+  let n = m.vertices().len()
+  if a.cell.enhancement.len() != n || a.reference.len() != n || old.fracture.damage.len() != n ||
+     a.body.materials.len() != m.cells().len() || !(a.gain >= 0.0 && a.gain.is_finite() &&
+     a.expansion.is_finite() && old.time >= 0.0 && old.time+dt > old.time && (old.time+dt).is_finite()) {
+    return Err("invalid cycle model or time")
+  }
+  for v in a.reference { if !(v >= 0.0 && v <= 1.0) { return Err("invalid reference metal fraction") } }
+  let f = fn(d: Array[F64]) { update(m,a,old,bias,dt,etol,mtol,d) }
+  let fp = nl.couple(old.fracture.damage,relaxation,outer,f)?
+  let trial = advance(m,a,old,bias,dt,etol,mtol,fp.values)?
+  let r = trial.reaction
+  let state = CycleState { deposit: r.state, fracture: trial.mechanics.state, time: old.time+dt,
+                           charge: old.charge+r.charge }
+  if !state.charge.is_finite() { return Err("invalid total charge") }
+  let before = inventory(m,old.deposit,a.cell.volume)?
+  let after = inventory(m,r.state,a.cell.volume)?
+  Ok(CycleResult { state: state, reaction: r, mechanics: trial.mechanics, feedback: fp,
+                   inventory: after, balance: (after-before)/before })
+}

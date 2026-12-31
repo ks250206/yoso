@@ -17,6 +17,8 @@
 cd yoso/examples/cooling
 shiki --frontend stage0 run</pre>
 <table><thead><tr><th>例題</th><th>モデル</th><th>確認する量</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/cycling/src/main.shiki">cycling</a></td><td>電析と破壊の双方向連成</td><td>電荷・Li 収支と損傷</td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/fracture3d/src/main.shiki">fracture3d</a></td><td>四面体の AT2 破壊</td><td>主ひずみと損傷</td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/bench/src/main.shiki">bench</a></td><td>電極と材料配置の編集</td><td>電流集中とジュール発熱</td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/study/src/main.shiki">study</a></td><td>スイープと有界最小二乗法</td><td>2 層の伝導率同定</td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/nafems/src/main.shiki">nafems</a></td><td>NAFEMS T4</td><td>温度とメッシュ収束</td></tr>
@@ -144,6 +146,6 @@ fn solve(text: String) -&gt; Result[y.Field, String] {
 </dl>
 <h3>解法と検証</h3>
 <p>CSR 疎行列を組み立て、既知自由度の行と列を消去します。96 自由度以下は Cholesky 分解、それを超える場合は Jacobi 前処理付き共役勾配法（相対許容誤差 10⁻¹⁰、反復上限は自由度の 4 倍）です。極端な材料比や扁平要素では条件が悪化します。剛体運動や材料値を見直し、節点反力と外力の釣り合いも確認してください。</p>
-<footer><a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト ↗</a>　 ·　 yoso 0.8.0　 ·　 MIT</footer>
+<footer><a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト ↗</a>　 ·　 yoso 0.9.0　 ·　 MIT</footer>
 </main>
 </html>

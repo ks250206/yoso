@@ -1,0 +1,60 @@
+import cycling as cy
+import crack
+import electrode
+import fem
+import plating
+import nonlinear as nl
+import solid
+
+@test fn three_dimensional_xz_shear() -> Result[Unit,String] {
+  let m = fem.cuboid(1.0,1.0,1.0,1,1,1)?
+  let p = m.vertices()
+  let mut fixed: Array[fem.Fixed] = []
+  for i in 0..<p.len() {
+    fixed = fixed.push(fem.fix(3*i,0.2*p[i].z)).push(fem.fix(3*i+1,0.0)).push(fem.fix(3*i+2,0.0))
+  }
+  let mat = solid.Material { young: 100.0, poisson: 0.0, free_strain: 0.0 }
+  let law = crack.Brittle { materials: Array.filled(6,mat), gc: 1.0, length: 0.25, residual: 0.01 }
+  let s = crack.CrackState { damage: Array.filled(8,0.0), history: Array.filled(6,0.0) }
+  let r = crack.crack_step(m,law,s,Array.filled(24,0.0),fixed,1.0,nl.tolerance())?
+  // Principal strains are +0.1, 0 and -0.1; only one contributes.
+  for e in r.state.history { assert (e-0.5).abs() < 1e-10 }
+  for d in r.state.damage { assert (d-0.99/4.99).abs() < 1e-10 }
+  Ok(())
+}
+
+fn fixture(gain: F64) -> cy.CycleModel {
+  let mat = solid.Material { young: 100.0, poisson: 0.0, free_strain: 0.0 }
+  let law = electrode.Kinetics { exchange: 1.0, alpha: 0.5, electrons: 1, activation: 0.0, reference: 300.0 }
+  let p = plating.Plating { law: law, temperature: 300.0, reference: 1.0, volume: 0.1, width: 1.0,
+    gradient: 0.01, barrier: 0.1, enhancement: Array.filled(4,1.0), conductivity: [1.0,1.0], diffusion: [0.1,0.1],
+    fixed: [fem.fix(0,0.0),fem.fix(1,0.0),fem.fix(2,0.0),fem.fix(3,0.0)] }
+  let body = crack.Brittle { materials: [mat,mat], gc: 1.0, length: 0.25, residual: 0.01 }
+  let mut bc: Array[fem.Fixed] = []
+  for i in 0..<8 { bc = bc.push(fem.fix(i,0.0)) }
+  cy.CycleModel { cell: p, body: body, reference: Array.filled(4,0.5), expansion: 1.0, gain: gain,
+                  load: Array.filled(8,0.0), supports: bc }
+}
+
+fn initial() -> cy.CycleState {
+  let s = plating.Deposit { metal: Array.filled(4,0.5), ions: Array.filled(4,1.0), potential: Array.filled(4,0.0) }
+  let f = crack.CrackState { damage: Array.filled(4,0.0), history: [0.0,0.0] }
+  cy.CycleState { deposit: s, fracture: f, time: 0.0, charge: 0.0 }
+}
+
+@test fn coupled_rollback_and_mole_balance() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  let a = fixture(2.0)
+  let s = initial()
+  let t = nl.tolerance()
+  let once = nl.Tolerance { absolute: 1e-12, relative: 0.0, limit: 1 }
+  assert cy.cycle_step(m,a,s,0.02,10000.0,1.0,t,t,once).is_err()
+  let r = cy.cycle_step(m,a,s,0.02,10000.0,1.0,t,t,t)?
+  let passive = cy.cycle_step(m,fixture(0.0),s,0.02,10000.0,1.0,t,t,t)?
+  assert r.feedback.iterations > 1 && r.state.charge > passive.state.charge
+  assert r.state.fracture.damage[0] > passive.state.fracture.damage[0]
+  assert r.state.time == 10000.0 && r.state.charge == r.reaction.charge
+  assert r.balance.abs() < 1e-10 && (r.inventory-6.0).abs() < 1e-10
+  assert s.time == 0.0 && s.fracture.damage[0] == 0.0
+  Ok(())
+}

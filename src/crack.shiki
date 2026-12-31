@@ -1,3 +1,4 @@
+import std.linalg as la
 import fem
 import solid
 import phase
@@ -25,9 +26,9 @@ fn balance(m: fem.Mesh, a: Brittle, load: Array[F64], fixed: Array[fem.Fixed],
   solid.elasticity(m,degraded,load,fixed)
 }
 
-// Positive principal strains of the undegraded plane-strain energy.
+// Positive principal strains of the undegraded elastic energy.
 // Use committed history, never the maximum over intermediate solver iterates.
-fn driving(m: fem.Mesh, a: Brittle, old: CrackState, u: solid.Solid) -> Array[F64] {
+fn driving(m: fem.Mesh, a: Brittle, old: CrackState, u: solid.Solid) -> Result[Array[F64],String] {
   let cells = m.cells()
   let mut h = old.history
   for j in 0..<cells.len() {
@@ -36,32 +37,43 @@ fn driving(m: fem.Mesh, a: Brittle, old: CrackState, u: solid.Solid) -> Array[F6
     let mut xx = -mat.free_strain
     let mut yy = -mat.free_strain
     let mut xy = 0.0
+    let mut xz = 0.0
+    let mut yz = 0.0
+    let mut zz = -mat.free_strain
     for k in 0..<e.nodes.len() {
       let v = u.displacement[e.nodes[k]]
       let g = e.gradients[k]
       xx += v.x*g.x
       yy += v.y*g.y
       xy += 0.5*(v.x*g.y+v.y*g.x)
+      zz += v.z*g.z
+      xz += 0.5*(v.x*g.z+v.z*g.x)
+      yz += 0.5*(v.y*g.z+v.z*g.y)
     }
-    let zz = -mat.free_strain
-    let mid = 0.5*(xx+yy)
-    let radius = (0.25*(xx-yy)*(xx-yy)+xy*xy).sqrt()
-    let e1 = (mid+radius).max(0.0)
-    let e2 = (mid-radius).max(0.0)
-    let e3 = zz.max(0.0)
+    let principal = if m.dimension() == 3 {
+      la.eigvalsh(la.from_flat(3,3,[xx,xy,xz,xy,yy,yz,xz,yz,zz])?)?
+    } else {
+      let mid = 0.5*(xx+yy)
+      let radius = (0.25*(xx-yy)*(xx-yy)+xy*xy).sqrt()
+      [mid+radius,mid-radius,zz]
+    }
+    let e1 = principal[0].max(0.0)
+    let e2 = principal[1].max(0.0)
+    let e3 = principal[2].max(0.0)
     let tr = (xx+yy+zz).max(0.0)
     let mu = mat.young/(2.0*(1.0+mat.poisson))
     let half_lambda = mu*mat.poisson/(1.0-2.0*mat.poisson)
     let energy = half_lambda*tr*tr+mu*(e1*e1+e2*e2+e3*e3)
+    if !energy.is_finite() { return Err("strain energy overflow") }
     h[j] = h[j].max(energy)
   }
-  h
+  Ok(h)
 }
 
 fn damage_map(m: fem.Mesh, a: Brittle, old: CrackState, load: Array[F64],
               fixed: Array[fem.Fixed], d: Array[F64]) -> Result[Array[F64],String] {
   let body = balance(m,a,load,fixed,d)?
-  let mut h = driving(m,a,old,body)
+  let mut h = driving(m,a,old,body)?
   for i in 0..<h.len() { h[i] = h[i]*(1.0-a.residual) }
   let mut seed: Array[Int] = []
   for i in 0..<d.len() { if old.damage[i] == 1.0 { seed = seed.push(i) } }
@@ -70,12 +82,12 @@ fn damage_map(m: fem.Mesh, a: Brittle, old: CrackState, load: Array[F64],
   Ok(next)
 }
 
-/// Staggered hybrid AT2. Spectral tensile driving, isotropic elastic degradation.
+/// Staggered hybrid AT2 for plane strain or 3D solids. Spectral tensile driving, isotropic elastic degradation.
 pub fn crack_step(m: fem.Mesh, a: Brittle, old: CrackState, load: Array[F64], fixed: Array[fem.Fixed],
                   relaxation: F64, tol: nl.Tolerance) -> Result[CrackResult,String] {
-  if m.dimension() != 2 || old.damage.len() != m.vertices().len() || old.history.len() != m.cells().len() ||
+  if old.damage.len() != m.vertices().len() || old.history.len() != m.cells().len() ||
      a.materials.len() != old.history.len() || !(a.residual > 0.0 && a.residual < 1.0) {
-    return Err("invalid plane strain fracture model")
+    return Err("invalid fracture model")
   }
   for v in old.damage { if !(v >= 0.0 && v <= 1.0) { return Err("invalid damage") } }
   for v in old.history { if !(v >= 0.0 && v.is_finite()) { return Err("invalid history") } }
@@ -83,6 +95,6 @@ pub fn crack_step(m: fem.Mesh, a: Brittle, old: CrackState, load: Array[F64], fi
   let f = fn(d: Array[F64]) { damage_map(m,a,old,load,fixed,d) }
   let fp = nl.couple(old.damage,relaxation,tol,f)?
   let body = balance(m,a,load,fixed,fp.values)?
-  let state = CrackState { damage: fp.values, history: driving(m,a,old,body) }
+  let state = CrackState { damage: fp.values, history: driving(m,a,old,body)? }
   Ok(CrackResult { state: state, body: body, feedback: fp })
 }

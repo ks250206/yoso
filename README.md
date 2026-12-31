@@ -1,12 +1,14 @@
 # yoso（要素）
 
-純 Shiki の汎用有限要素ライブラリ v0.8.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
+純 Shiki の汎用有限要素ライブラリ v0.9.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
 
 [ブラウザで電気・熱解析](https://ks250206.github.io/yoso/bench.html) · [v0.5–0.7 の実践ガイドと Li 電析ビューア](https://ks250206.github.io/yoso/research.html) · [v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
 
 | 例題 | 学べること | 検証量 |
 | --- | --- | --- |
 | [bench](examples/bench/src/main.shiki) | 電極と材料配置の編集 | 電流集中とジュール発熱 |
+| [fracture3d](examples/fracture3d/src/main.shiki) | 四面体の AT2 破壊 | 主ひずみと損傷 |
+| [cycling](examples/cycling/src/main.shiki) | 電析と破壊の双方向連成 | 電荷・Li 収支と損傷 |
 | [study](examples/study/src/main.shiki) | スイープと有界最小二乗法 | 2 層の伝導率同定 |
 | [nafems](examples/nafems/src/main.shiki) | NAFEMS T4 | 温度とメッシュ収束 |
 | [cap](examples/cap/src/main.shiki) | せん断と圧密の連成 | 降伏面と硬化 |
@@ -70,7 +72,10 @@ fn main() -> Result[Unit, String] effects { Console } {
 | モジュール | 主な API |
 | --- | --- |
 | [bench](examples/bench/src/main.shiki) | 電極と材料配置の編集 | 電流集中とジュール発熱 |
+| [cycling](src/cycling.shiki) | CycleModel, CycleState, inventory, cycle_step |
 | [bench](src/bench.shiki) | read_panel, write_panel, solve_panel |
+| [fracture3d](examples/fracture3d/src/main.shiki) | 四面体の AT2 破壊 | 主ひずみと損傷 |
+| [cycling](examples/cycling/src/main.shiki) | 電析と破壊の双方向連成 | 電荷・Li 収支と損傷 |
 | [study](src/study.shiki) / [weak](src/weak.shiki) | integrate_time, sweep_grid, identify, weak_form, error_norms, convergence_rate |
 | [cap](src/cap.shiki) / [sliding](src/sliding.shiki) | cam_clay, slide |
 | [electrolyte](src/electrolyte.shiki) | pnp_step, activity_rate |
@@ -106,7 +111,7 @@ fn main() -> Result[Unit, String] effects { Console } {
 - device_step は電気・熱・微小ひずみ力学を準静的に解き、輸送ステップごとに温度と濃度の両方を収束させます。有限変形経路とは別です。
 - EIS 順解析の結果は Hz、Ω、符号付き虚部で出力します。[Zairyo 連携例](integrations/zairyo) で Spectrum.new と Nyquist 描画を実行できます。スペクトルの解析・等価回路フィット・DRT は Zairyo が担当します。
 - cam_clay は比例三軸載荷の材料点更新、slide は 2D の点と折れ線の接触力・剥離履歴の評価です。finite_step への自動組み込みはありません。
-- pnp_step は多成分輸送と Poisson 方程式の反復解法です。plating_step は等電位の金属と電解質の有効伝導・拡散を仮定します。例題では平面ひずみ AT2 で求めた損傷を電析の反応面積に一方向で反映します。デンドライトの自発核生成や短絡時間の予測は未検証です。
+- pnp_step は多成分輸送と Poisson 方程式の反復解法です。plating_step は等電位の金属と電解質の有効伝導・拡散を仮定します。plating の例は損傷を固定し、cycling は電析ひずみと損傷依存の反応面積を反復します。crack_step は平面ひずみと三次元に対応します。デンドライトの自発核生成や短絡時間の予測は未検証です。
 - 数値例の物性値は仮定値です。実験への適用前に物性同定とメッシュ・時間刻み・接触剛性・収束許容値の感度確認が必要です。
 
 MIT License
