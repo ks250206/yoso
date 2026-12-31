@@ -1,0 +1,26 @@
+import yoso as y
+fn main() -> Result[Unit,String] effects { Console } {
+  let m = y.rectangle(1.0,1.0,8,8)?
+  let pts = m.vertices()
+  let mut a = Array.filled(pts.len(),0.0)
+  let mut b = a
+  let mut c = a
+  for i in 0..<pts.len() {
+    let p = pts[i]
+    if (p.x-0.5)*(p.x-0.5)+(p.y-0.5)*(p.y-0.5) < 0.05 { a[i] = 1.0 }
+    else if p.x < 0.5 { b[i] = 1.0 }
+    else { c[i] = 1.0 }
+  }
+  let model = y.Phase { mobility: 1.0, gradient: 0.02, barrier: 1.0, stabilization: 2.0 }
+  let mut f = [a,b,c]
+  println("step,A,B,C")
+  for step in 0..=12 {
+    let va = y.integral(m,f[0])?
+    let vb = y.integral(m,f[1])?
+    let vc = y.integral(m,f[2])?
+    assert (va+vb+vc-1.0).abs() < 1e-10
+    println(step.to_string()+","+va.to_string()+","+vb.to_string()+","+vc.to_string())
+    if step < 12 { f = y.grain_step(m,model,f,0.15)?.fractions }
+  }
+  Ok(())
+}

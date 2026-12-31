@@ -1,0 +1,50 @@
+import yoso as y
+
+fn main() -> Result[Unit,String] effects { Console } {
+  let m = y.rectangle(8e-6,8e-6,8,8)?
+  let pts = m.vertices()
+  let n = pts.len()
+  let count = m.cells().len()
+  let mut seed = Array.filled(n,0.0)
+  let mut damage = Array.filled(n,0.0)
+  let mut support = [y.fix(1,0.0)]
+  let mut bc: Array[y.Fixed] = []
+  for i in 0..<n {
+    let x = pts[i].x*1e6
+    let y0 = pts[i].y*1e6
+    let bump = (-0.5*(x-4.0)*(x-4.0)).exp()
+    seed[i] = 1.0/(1.0+((y0-2.0-bump)*1.6).exp())
+    if (x-4.0).abs() < 0.01 && y0 <= 4.01 { damage[i] = 1.0 }
+    if x < 0.1 || x > 7.9 { support = support.push(y.fix(2*i,0.001*pts[i].x)) }
+    if y0 > 7.9 { bc = bc.push(y.fix(i,0.0)) }
+  }
+  // Preload the notched solid, then freeze the computed damage during cycling.
+  let mat = y.Material { young: 5e10, poisson: 0.25, free_strain: 0.0 }
+  let brittle = y.Brittle { materials: Array.filled(count,mat), gc: 5.0, length: 1.5e-6, residual: 0.001 }
+  let initial = y.CrackState { damage: damage, history: Array.filled(count,0.0) }
+  let body = y.crack_step(m,brittle,initial,Array.filled(2*n,0.0),support,1.0,y.tolerance())?
+  let mut access: Array[F64] = []
+  for d in body.state.damage { access = access.push(1.0+1.5*d) }
+  let law = y.Kinetics { exchange: 100.0, alpha: 0.5, electrons: 1, activation: 0.0, reference: 300.0 }
+  let a = y.Plating { law: law, temperature: 300.0, reference: 2e4, volume: 1.3e-5,
+    width: 3.75e-6, gradient: 1e-6, barrier: 1.28e6, enhancement: access,
+    conductivity: Array.filled(count,0.04), diffusion: Array.filled(count,1e-12), fixed: bc }
+  let mut s = y.Deposit { metal: seed, ions: Array.filled(n,a.reference), potential: Array.filled(n,0.0) }
+  let total = y.integral(m,s.metal)?/a.volume+y.integral(m,s.ions)?
+  let tol = y.Tolerance { absolute: 1e-13, relative: 1e-9, limit: 30 }
+  println("step,x_um,y_um,metal,ions,V,inventory_error,damage")
+  for step in 0..=16 {
+    let error = (y.integral(m,s.metal)?/a.volume+y.integral(m,s.ions)?)/total-1.0
+    assert error.abs() < 1e-9
+    for i in 0..<n {
+      println(step.to_string()+","+(pts[i].x*1e6).to_string()+","+(pts[i].y*1e6).to_string()+","+s.metal[i].to_string()+","+s.ions[i].to_string()+","+s.potential[i].to_string()+","+error.to_string()+","+body.state.damage[i].to_string())
+    }
+    if step < 16 {
+      let bias = if step < 10 { -0.04 } else { 0.04 }
+      let r = y.plating_step(m,a,s,bias,1.5,tol)?
+      assert r.charge*bias > 0.0
+      s = r.state
+    }
+  }
+  Ok(())
+}

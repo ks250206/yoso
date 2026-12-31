@@ -1,0 +1,59 @@
+import fem
+import phase
+import forms
+
+pub struct Grains { pub fractions: Array[Array[F64]], pub volumes: Array[F64] }
+
+/// Euclidean projection onto { x >= 0, sum x = 1 }.
+fn project(v: Array[F64]) -> Array[F64] {
+  let mut hi = v[0]
+  for x in v { hi = hi.max(x) }
+  let mut lo = hi-1.0
+  for _ in 0..<52 {
+    let mid = (lo+hi)*0.5
+    let mut total = 0.0
+    for x in v { total += (x-mid).max(0.0) }
+    if total > 1.0 { lo = mid } else { hi = mid }
+  }
+  let mut out: Array[F64] = []
+  for x in v { out = out.push((x-hi).max(0.0)) }
+  out
+}
+
+/// Split Allen–Cahn for equivalent grains. The symmetric order parameter
+/// of each well is 2*f-1. Project after each step, without conserving grain volumes.
+pub fn grain_step(m: fem.Mesh, a: phase.Phase, old: Array[Array[F64]], dt: F64) -> Result[Grains,String] {
+  let n = m.vertices().len()
+  if old.len() < 2 { return Err("at least two grains required") }
+  let mut total = Array.filled(n,0.0)
+  for field in old {
+    if field.len() != n { return Err("invalid grain field size") }
+    for i in 0..<n {
+      if !(field[i] >= 0.0 && field[i] <= 1.0) { return Err("invalid grain fraction") }
+      total[i] = total[i]+field[i]
+    }
+  }
+  for v in total { if (v-1.0).abs() > 1e-9 { return Err("grain fractions must sum to one") } }
+  let mut trial: Array[Array[F64]] = []
+  for field in old {
+    let mut u = field
+    for i in 0..<n { u[i] = 2.0*field[i]-1.0 }
+    let result = phase.allen_cahn(m,a,u,dt)?
+    trial = trial.push(result.values)
+  }
+  let mut nodes: Array[Array[F64]] = []
+  for i in 0..<n {
+    let mut v: Array[F64] = []
+    for field in trial { v = v.push(0.5*(field[i]+1.0)) }
+    nodes = nodes.push(project(v))
+  }
+  let mut out: Array[Array[F64]] = []
+  let mut volumes: Array[F64] = []
+  for k in 0..<old.len() {
+    let mut field: Array[F64] = []
+    for v in nodes { field = field.push(v[k]) }
+    volumes = volumes.push(forms.integral(m,field)?)
+    out = out.push(field)
+  }
+  Ok(Grains { fractions: out, volumes: volumes })
+}

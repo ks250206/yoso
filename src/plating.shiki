@@ -1,0 +1,92 @@
+import fem
+import electrode
+import electrolyte
+import transport
+import nonlinear as nl
+import std.sparse as sp
+
+/// Diffuse interface with equipotential metal. SI units. barrier in J/m³,
+/// gradient in J/m, width in m, volume in m³/mol, conductivity in S/m.
+/// enhancement is a nodal multiplier of the reactive area (e.g. along a crack).
+pub struct Plating {
+  pub law: electrode.Kinetics, pub temperature: F64, pub reference: F64, pub volume: F64,
+  pub width: F64, pub gradient: F64, pub barrier: F64, pub enhancement: Array[F64],
+  pub conductivity: Array[F64], pub diffusion: Array[F64], pub fixed: Array[fem.Fixed],
+}
+pub struct Deposit { pub metal: Array[F64], pub ions: Array[F64], pub potential: Array[F64] }
+pub struct PlatingResult { pub state: Deposit, pub charge: F64, pub current: Array[F64], pub iterations: Int }
+
+struct Surface { area: Array[F64], weight: Array[F64], voltage: Array[F64] }
+
+fn surface(m: fem.Mesh, a: Plating, s: Deposit, bias: F64) -> Result[Surface,String] {
+  let n = m.vertices().len()
+  let mut w = Array.filled(n,0.0)
+  for e in m.cells() {
+    for i in e.nodes { w[i] = w[i]+e.measure/e.nodes.len().to_f64() }
+  }
+  let count = m.cells().len()
+  let k = fem.assemble(m,Array.filled(count,a.gradient),Array.filled(count,0.0))?.stiffness
+  let ku = sp.mul(k,s.metal)?
+  let mut area = Array.filled(n,0.0)
+  let mut voltage = area
+  for i in 0..<n {
+    let u = s.metal[i]
+    if !(u >= 0.0 && u <= 1.0 && s.ions[i] > 0.0 && a.enhancement[i] >= 0.0 && a.enhancement[i].is_finite()) {
+      return Err("invalid interface state")
+    }
+    let df = 2.0*a.barrier*u*(1.0-u)*(1.0-2.0*u)+ku[i]/w[i]
+    voltage[i] = bias+a.volume*df/(96485.33212*a.law.electrons.to_f64())
+    area[i] = w[i]*a.enhancement[i]*6.0*u*(1.0-u)/a.width
+  }
+  Ok(Surface { area: area, weight: w, voltage: voltage })
+}
+
+// Positive current is dissolution. K*phi = I(phi).
+fn residual(k: sp.CSR, a: Plating, s: Deposit, b: Surface, x: Array[F64]) -> Result[fem.System,String] {
+  let n = x.len()
+  let mut data = k.values
+  let mut rhs = sp.mul(k,x)?
+  for i in 0..<n {
+    let rate = electrolyte.activity_rate(a.law,b.voltage[i]-x[i],a.temperature,s.ions[i]/a.reference)?
+    rhs[i] = b.area[i]*rate.current-rhs[i]
+    for p in k.offsets[i]..<k.offsets[i+1] {
+      if k.columns[p] == i { data[p] = data[p]+b.area[i]*rate.slope }
+    }
+  }
+  Ok(fem.System { stiffness: sp.csr(n,n,k.offsets,k.columns,data)?, load: rhs })
+}
+
+/// bias = metal voltage minus standard equilibrium potential.
+/// Explicit phase update followed by implicit diffusion. Reject overshoots
+/// instead of clipping the phase, so Faraday's law holds for accepted steps.
+pub fn plating_step(m: fem.Mesh, a: Plating, old: Deposit, bias: F64, dt: F64,
+                    tol: nl.Tolerance) -> Result[PlatingResult,String] {
+  let n = m.vertices().len()
+  if old.metal.len() != n || old.ions.len() != n || old.potential.len() != n || a.enhancement.len() != n ||
+     !bias.is_finite() || a.law.electrons < 1 { return Err("invalid plating fields") }
+  for v in [dt,a.width,a.gradient,a.barrier,a.reference,a.volume,a.temperature] {
+    if !(v > 0.0 && v.is_finite()) { return Err("invalid plating parameter") }
+  }
+  let base = fem.assemble(m,a.conductivity,Array.filled(m.cells().len(),0.0))?
+  fem.check_anchors(base,a.fixed,[])?
+  let b = surface(m,a,old,bias)?
+  let f = fn(x: Array[F64]) { residual(base.stiffness,a,old,b,x) }
+  let r = nl.newton(old.potential,a.fixed,tol,f)?
+  let mut metal = old.metal
+  let mut c = old.ions
+  let mut current: Array[F64] = []
+  let mut charge = 0.0
+  for i in 0..<n {
+    let rate = electrolyte.activity_rate(a.law,b.voltage[i]-r.values[i],a.temperature,old.ions[i]/a.reference)?
+    let amps = b.area[i]*rate.current
+    let dc = dt*amps/(b.weight[i]*96485.33212*a.law.electrons.to_f64())
+    c[i] = c[i]+dc
+    metal[i] = metal[i]-a.volume*dc
+    if !(metal[i] >= 0.0 && metal[i] <= 1.0 && c[i] > 0.0) { return Err("depleted ion or phase; reduce dt") }
+    current = current.push(amps)
+    charge += dt*amps
+  }
+  let ions = transport.drift_step(m,a.diffusion,c,Array.filled(n,0.0),dt)?
+  let state = Deposit { metal: metal, ions: ions, potential: r.values }
+  Ok(PlatingResult { state: state, charge: charge, current: current, iterations: r.iterations })
+}

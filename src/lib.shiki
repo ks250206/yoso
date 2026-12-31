@@ -18,7 +18,7 @@ pub import axis.{axis_system, axis_pressure, axis_solid}
 pub import joint.{Pair, Contact, coulomb, contact_resistance}
 pub import finite.{Bulk, hyperelastic, Volume, powder_update, LargeStep, LargeState, reference_state, Deformed, finite_step}
 pub import frequency.{Phasor, harmonic, Dielectric, Port, FrequencyResponse, ACField, linearized_port, ac_field, impedance}
-pub import phase.{Phase, PhaseResult, allen_cahn, cahn_hilliard, fracture_phase}
+pub import phase.{Phase, PhaseResult, allen_cahn, cahn_hilliard, fracture_phase, fracture_seeded}
 pub import device.{Device, DeviceState, DeviceResult, device_step}
 pub import highorder.{Lagrange, lagrange}
 pub import study.{TimeControl, Trajectory, integrate_time, SampleResult, sweep_grid, FitResult, identify}
@@ -26,3 +26,6 @@ pub import weak.{Basis, Location, weak_form, ErrorNorms, error_norms, convergenc
 pub import cap.{CamClay, CapState, cam_clay}
 pub import sliding.{InterfaceLaw, Bond, SlidingResult, slide}
 pub import electrolyte.{Ion, Electrolyte, IonResult, activity_rate, pnp_step}
+pub import crack.{Brittle, CrackState, CrackResult, crack_step}
+pub import grains.{Grains, grain_step}
+pub import plating.{Plating, Deposit, PlatingResult, plating_step}

@@ -1,0 +1,75 @@
+import fem
+import forms
+import plating
+import crack
+import solid
+import phase
+import electrode
+import grains
+import nonlinear as nl
+
+@test fn phase_exchange_follows_faraday() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  let law = electrode.Kinetics { exchange: 1.0, alpha: 0.5, electrons: 1, activation: 0.0, reference: 300.0 }
+  let a = plating.Plating { law: law, temperature: 300.0, reference: 1.0, volume: 0.1,
+    width: 1.0, gradient: 0.01, barrier: 0.1, enhancement: Array.filled(4,1.0),
+    conductivity: [100.0,100.0], diffusion: [0.1,0.1], fixed: [fem.fix(0,0.0),fem.fix(1,0.0)] }
+  let s = plating.Deposit { metal: Array.filled(4,0.5), ions: Array.filled(4,1.0), potential: Array.filled(4,0.0) }
+  let r = plating.plating_step(m,a,s,-0.02,1.0,nl.tolerance())?
+  assert r.charge < 0.0 && r.state.potential[3] < 0.0
+  assert ((forms.integral(m,r.state.metal)?-0.5)*96485.33212/a.volume+r.charge).abs() < 1e-9
+  assert ((forms.integral(m,r.state.ions)?-1.0)*96485.33212-r.charge).abs() < 1e-9
+  let back = plating.plating_step(m,a,r.state,0.02,1.0,nl.tolerance())?
+  assert back.charge > 0.0 && back.state.metal[0] < r.state.metal[0]
+  assert plating.plating_step(m,a,s,-0.02,1e6,nl.tolerance()).is_err()
+  Ok(())
+}
+
+fn stretch(dx: F64) -> Array[fem.Fixed] {
+  [fem.fix(0,0.0),fem.fix(1,0.0),fem.fix(2,dx),fem.fix(3,0.0),
+   fem.fix(4,0.0),fem.fix(5,0.0),fem.fix(6,dx),fem.fix(7,0.0)]
+}
+
+@test fn homogeneous_at2_and_unloading() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  let mat = solid.Material { young: 100.0, poisson: 0.0, free_strain: 0.0 }
+  let a = crack.Brittle { materials: [mat,mat], gc: 1.0, length: 0.25, residual: 0.01 }
+  let s = crack.CrackState { damage: Array.filled(4,0.0), history: [0.0,0.0] }
+  let f = Array.filled(8,0.0)
+  let compressed = crack.crack_step(m,a,s,f,stretch(-0.1),1.0,nl.tolerance())?
+  assert compressed.state.damage[1] == 0.0
+  let r = crack.crack_step(m,a,s,f,stretch(0.1),1.0,nl.tolerance())?
+  assert (r.state.history[0]-0.5).abs() < 1e-10
+  assert (r.state.damage[0]-0.99/4.99).abs() < 1e-10
+  let free = crack.crack_step(m,a,r.state,f,stretch(0.0),1.0,nl.tolerance())?
+  assert free.state.damage[0] >= r.state.damage[0]
+  Ok(())
+}
+
+@test fn ternary_simplex_and_relabeling() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  let model = phase.Phase { mobility: 1.0, gradient: 0.1, barrier: 1.0, stabilization: 2.0 }
+  let a = [0.0,0.0,0.0,1.0]
+  let b = [1.0,0.0,0.0,0.0]
+  let c = [0.0,1.0,1.0,0.0]
+  let v = grains.grain_step(m,model,[a,b,c],0.1)?.fractions
+  let w = grains.grain_step(m,model,[c,b,a],0.1)?.fractions
+  for i in 0..<4 {
+    assert (v[0][i]+v[1][i]+v[2][i]-1.0).abs() < 1e-12
+    for k in 0..<3 {
+      assert v[k][i] >= 0.0 && v[k][i] <= 1.0
+      assert (v[k][i]-w[2-k][i]).abs() < 1e-12
+    }
+  }
+  assert grains.grain_step(m,model,[a,b],0.1).is_err()
+  Ok(())
+}
+
+@test fn prescribed_notch_decays_away_from_seed() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,2,2)?
+  let h = Array.filled(8,0.0)
+  let d = phase.fracture_seeded(m,h,1.0,0.2,[0])?
+  assert (d[0]-1.0).abs() < 1e-12 && d[1] > d[8] && d[8] > 0.0
+  assert phase.fracture_seeded(m,h,1.0,0.2,[9]).is_err()
+  Ok(())
+}

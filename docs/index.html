@@ -10,13 +10,21 @@
 <p class="tag">SHIKI v0.14.3　 /　 有限要素法　 /　 実践ガイド</p>
 <h1>Shiki で始める有限要素解析</h1>
 <p>yoso（要素）は三角形と四面体を使う純 Shiki の FEM ライブラリです。メッシュの準備、境界条件、方程式の組み立て、結果の評価を複数の物理モデルで共有できます。</p>
-<div class="start"><a href="advanced.html">高次 FEM・圧密・交流解析 →</a><a href="guide.html">汎用 API ガイド →</a><a href="nonlinear.html">非線形 FEM・双方向連成 →</a><a href="#pellet">ペレットの解析結果 ↓</a></div>
+<div class="start"><a href="research.html">逆解析・輸送・Li 電析と破壊 →</a><a href="advanced.html">高次 FEM・圧密・交流解析 →</a><a href="guide.html">汎用 API ガイド →</a><a href="nonlinear.html">非線形 FEM・双方向連成 →</a><a href="#pellet">ペレットの解析結果 ↓</a></div>
 <h2 id="examples">例題を選ぶ</h2>
 <p>各リンクから実行可能なソースに移動できます。<a href="https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3">Shiki v0.14.3</a> をインストールし、下の cooling を例題名に置き換えてください。</p>
 <pre>git clone https://github.com/ks250206/yoso
 cd yoso/examples/cooling
 shiki --frontend stage0 run</pre>
 <table><thead><tr><th>例題</th><th>モデル</th><th>確認する量</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/study/src/main.shiki">study</a></td><td>スイープと有界最小二乗法</td><td>2 層の伝導率同定</td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/nafems/src/main.shiki">nafems</a></td><td>NAFEMS T4</td><td>温度とメッシュ収束</td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/cap/src/main.shiki">cap</a></td><td>せん断と圧密の連成</td><td>降伏面と硬化</td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/sliding/src/main.shiki">sliding</a></td><td>大滑りと界面剥離</td><td>接触相手と損傷履歴</td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/electrolyte/src/main.shiki">electrolyte</a></td><td>多成分電解質</td><td>電位分布と物質収支</td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/plating/src/main.shiki">plating</a></td><td>電析と溶解</td><td>界面形状と Li 収支</td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/crack/src/main.shiki">crack</a></td><td>変位と破壊の交互反復</td><td>損傷の不可逆性</td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/grains/src/main.shiki">grains</a></td><td>多相粒成長</td><td>各相の体積分率</td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/adaptive/src/main.shiki">adaptive</a></td><td>適応メッシュ</td><td>誤差指標と細分化</td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/cylinder/src/main.shiki">cylinder</a></td><td>軸対称円柱</td><td>電流・周方向応力</td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/large/src/main.shiki">large</a></td><td>疎行列・三重対角系</td><td>残差と解析解</td></tr>
@@ -135,6 +143,6 @@ fn solve(text: String) -&gt; Result[y.Field, String] {
 </dl>
 <h3>解法と検証</h3>
 <p>CSR 疎行列を組み立て、既知自由度の行と列を消去します。96 自由度以下は Cholesky 分解、それを超える場合は Jacobi 前処理付き共役勾配法（相対許容誤差 10⁻¹⁰、反復上限は自由度の 4 倍）です。極端な材料比や扁平要素では条件が悪化します。剛体運動や材料値を見直し、節点反力と外力の釣り合いも確認してください。</p>
-<footer><a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト ↗</a>　 ·　 yoso 0.4.0　 ·　 MIT</footer>
+<footer><a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト ↗</a>　 ·　 yoso 0.7.0　 ·　 MIT</footer>
 </main>
 </html>

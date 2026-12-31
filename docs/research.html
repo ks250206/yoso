@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>逆解析・電解質輸送・Li 電析と破壊｜yoso 0.5–0.7</title>
+<link rel="stylesheet" href="style.css">
+<script src="research.js" defer></script>
+<header><nav><a class="brand" href="./">△ yoso</a><a href="#study">逆解析</a><a href="#transport">輸送</a><a href="#phase">相場法</a><a href="#run">実行</a></nav></header>
+<main>
+<p class="tag">YOSO 0.5 → 0.7　 /　 SHIKI v0.14.3</p>
+<h1>亀裂の近くで Li はどう析出するか</h1>
+<p>8 µm 四方の試料を横に 0.1 % 引き伸ばし、中央の切欠き周辺で損傷を計算します。損傷した場所ほど反応できる面積が増えると仮定し、下側の Li に負の電圧を 15 秒、続いて正の電圧を 9 秒与えました。</p>
+<div class="viewer">
+<div class="controls"><label for="time">経過時間</label><output id="cycle" for="time" aria-live="polite">読み込み中</output></div>
+<input id="time" type="range" min="0" max="16" value="10" disabled style="width:100%;accent-color:var(--teal)">
+<div class="sim-grid">
+<figure><p><b>金属相分率</b></p>
+<canvas width="540" height="540" id="metal-map" aria-label="下から伸びるリチウム金属の分率"></canvas>
+<div class="legend"></div><div class="ends"><span>0</span><span>1</span></div>
+<figcaption id="metal-value"></figcaption></figure>
+<figure><p><label>比較する量　<select id="field" disabled><option value="ions">Li イオン濃度</option><option value="voltage">電解質電位</option><option value="damage">初期載荷後の損傷</option></select></label></p>
+<canvas width="540" height="540" id="second-map" aria-label="選択した節点量の分布"></canvas>
+<div class="legend"></div><div class="ends"><span id="low"></span><span id="high"></span></div>
+<figcaption id="field-value"></figcaption></figure>
+</div>
+<p id="balance"></p>
+<small>1 マスが 1 節点です。左下を原点とし、初期の突起先端 (4, 3) µm の値を表示します。電位は各ステップの反応前に解いた値です。<a href="research/plating.csv">17 時点の CSV</a> · <a href="https://github.com/ks250206/yoso/blob/main/examples/plating/src/main.shiki">計算コード</a></small>
+</div>
+<p>先端の金属相分率は 0.500 → 0.662 → 0.554 と変化します。金属とイオンを合わせた Li 量の相対誤差は全時点で 4 × 10<sup>−15</sup> 未満でした。これは保存則の検査です。成長速度や短絡時間の精度は実験で検証していません。</p>
+<aside>この例は既存の突起が成長・溶解する過程を扱います。物性は仮定値で、損傷分布は初期載荷後に固定します。樹枝の自発核生成、電析圧で進む破壊、短絡の判定は含みません。</aside>
+<h2 id="run">8 つの例を再現する</h2>
+<p><a href="https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3">Shiki v0.14.3</a> を PATH に置きます。例題はリポジトリ内の yoso を参照します。標準出力は CSV です。</p>
+<pre>git clone https://github.com/ks250206/yoso
+cd yoso
+shiki --frontend stage0 test --timeout-ms 180000
+for name in study nafems cap sliding electrolyte plating crack grains
+do
+  (cd "examples/$name" &amp;&amp; shiki --frontend stage0 run) &gt; "$name.csv"
+done</pre>
+<table><thead><tr><th>コード</th><th>確かめる量</th><th>数値</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/study/src/main.shiki">study</a></td><td>2 層の伝導率同定</td><td><a href="research/study.csv">CSV</a></td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/nafems/src/main.shiki">nafems</a></td><td>温度とメッシュ収束</td><td><a href="research/nafems.csv">CSV</a></td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/cap/src/main.shiki">cap</a></td><td>降伏面と硬化</td><td><a href="research/cap.csv">CSV</a></td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/sliding/src/main.shiki">sliding</a></td><td>接触相手と損傷履歴</td><td><a href="research/sliding.csv">CSV</a></td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/electrolyte/src/main.shiki">electrolyte</a></td><td>電位分布と物質収支</td><td><a href="research/electrolyte.csv">CSV</a></td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/plating/src/main.shiki">plating</a></td><td>界面形状と Li 収支</td><td><a href="research/plating.csv">CSV</a></td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/crack/src/main.shiki">crack</a></td><td>損傷の不可逆性</td><td><a href="research/crack.csv">CSV</a></td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/grains/src/main.shiki">grains</a></td><td>各相の体積分率</td><td><a href="research/grains.csv">CSV</a></td></tr>
+</tbody></table>
+<h2 id="study">v0.5　材料定数を推定し、解の精度を測る</h2>
+<h3>2 層の伝導率を同定する</h3>
+<p>厚さがそれぞれ 1 の層に単位流束を与えます。左端の値を 0 に固定し、界面と右端での観測値を 0.5、0.75 としました。<code>study</code> では試行のたびに FEM を解き、観測との差を 2 要素の配列で返します。</p>
+<pre>let grid = y.sweep_grid([[1.0,2.0,3.0],[1.0,3.0,5.0]],trial)?
+// 9 通りのうち残差平方和が最小の候補を best とする
+let fit = y.identify(best,[0.1,0.1],[10.0,10.0],1e-9,60,trial)?</pre>
+<p>有界 Levenberg–Marquardt 法で伝導率 2.000000001 と 3.999999994 を得ました。実験では各残差を測定の標準偏差で割って渡すと、単位の異なる観測を比較できます。感度行列の階数が足りない場合は、観測位置や載荷条件を追加してください。</p>
+<h3>時間刻みと空間誤差を分ける</h3>
+<p><code>integrate_time</code> は一次の時間積分関数に状態、時刻、刻み幅を渡します。1 ステップと半幅 2 ステップを比較し、許容誤差を満たすと半幅側を採用します。試行が失敗したら履歴を進めずに再試行します。状態量ごとの単位差が大きい場合は無次元化してください。</p>
+<p><code>weak_form</code> は Shiki 関数で試行関数 u、試験関数 v、積分点 x を受け取ります。次は P1 要素、2 次精度の数値積分で −Δu = 2 を組み立てる例です。</p>
+<pre>let a = fn(u: y.Basis,v: y.Basis,x: y.Location) { u.grad.dot(v.grad) }
+let l = fn(v: y.Basis,x: y.Location) { 2.0*v.value }
+let sys = y.weak_form(m,1,a,l)?</pre>
+<p>単位正方形の左右を 0、上下を断熱にすると厳密解は x(1−x) です。<a href="https://github.com/ks250206/yoso/blob/main/src/study_test.shiki">製造解テスト</a>では 4 分割から 8 分割に細かくし、<code>error_norms</code> と <code>convergence_rate</code> で L² 誤差の収束次数が 1.8、H¹ 半ノルムが 0.9 を超えることを確認します。</p>
+<h3>NAFEMS T4 の温度と比較する</h3>
+<p>幅 0.6 m、高さ 1 m、熱伝導率 52 W/(m·K)。下辺 100 ℃、左辺断熱、上辺と右辺は外気 0 ℃、熱伝達率 750 W/(m²·K) です。評価点は (0.6, 0.2) m です。条件と参照値は <a href="https://github.com/seamplex/feenox/blob/dfb6a21725494874d2363d99b544adc5eceb1966/tests/nafems-t4.fee">FeenoX の公開例</a>と<a href="https://github.com/seamplex/feenox/blob/dfb6a21725494874d2363d99b544adc5eceb1966/tests/nafems-t1-4.sh">検証スクリプト</a>に合わせました。公式認証を意味しません。</p>
+<table><thead><tr><th>三角形数</th><th>温度 (℃)</th><th>18.3 ℃ との差の絶対値</th></tr></thead><tbody>
+<tr><td>30</td><td>13.7988</td><td>4.5012</td></tr><tr><td>120</td><td>17.2813</td><td>1.0187</td></tr>
+<tr><td>480</td><td>18.0048</td><td>0.2952</td></tr><tr><td>1,920</td><td>18.1935</td><td>0.1065</td></tr>
+</tbody></table>
+<h2 id="transport">v0.6　圧密・接触・多成分輸送</h2>
+<h3>せん断を加えながら圧縮する</h3>
+<p><code>cam_clay</code> は修正 Cam Clay の材料点更新です。圧縮正の平均有効応力 p、相当応力 q、先行圧密圧力 p<sub>c</sub> を使い、降伏面 q²/M² + p(p−p<sub>c</sub>) = 0 と指数硬化則を陰的に満たします。<code>cap</code> では体積圧縮 0.004、偏差ひずみ 0.001 の増分を 10 回与えます。p<sub>c</sub> は 10 から 13.756 MPa に上がり、除荷後も塑性体積圧縮が 2.66 % 残ります。</p>
+<p>一定の体積・せん断弾性率と比例三軸載荷を仮定しています。引張側や q の符号反転は扱いません。既存の <code>finite_step</code> で選べる圧密則は体積硬化型です。</p>
+<h3>移動する接触点を追う</h3>
+<p><code>slide</code> に変形前後の折れ線と接触点、前回確定した <code>Bond</code> を渡します。線分の向きに対して左が外側です。垂線の足が線分に入る候補を調べ、最短のものを採用します。圧縮時はペナルティと Coulomb 摩擦、開口時は二直線型の引張軟化を適用します。反力は線分の両端へ配分されます。</p>
+<p><code>sliding</code> では接触先が線分 0 から 1 に切り替わり、開口量 0.03 で損傷が 0.833 に達します。完全剥離後も圧縮は伝わります。対象は 2D の点と折れ線です。端点の回り込みや 3D 面接触は含まず、投影候補がなければエラーを返します。全体の釣り合い計算には呼び出し側で反力を組み込んでください。</p>
+<h3>多成分 Poisson–Nernst–Planck 方程式を解く</h3>
+<p><code>pnp_step</code> は電荷密度と Poisson 方程式、各イオンの陰的な移流拡散を反復します。濃度は mol/m³、背景電荷は C/m³、誘電率は F/m、電位は V です。<code>Ion.rates</code> は節点に積分済みの供給量で、2D では単位奥行き当たりの mol/s です。固定電位を各連結成分に少なくとも 1 点指定します。</p>
+<p><code>log_gamma</code> に外部から与える活量係数の自然対数を指定できます。<code>sites</code> が正なら、さらに −ln(1−Σcᵢ/sites) を加えます。合計濃度が上限に達する場合や、節点 0 からの無次元ポテンシャル差が 40 を超える場合は計算を停止します。電極境界の反応速度は <code>activity_rate</code> で別途評価できます。</p>
+<p><code>electrolyte</code> では 100 nm の領域に 10 mV をかけ、1 µs 後の陽イオン濃度が低電位側で 1.037 × 10<sup>−3</sup>、高電位側で 0.964 × 10<sup>−3</sup> mol/m³ となります。両種とも総量の相対変化が 10<sup>−9</sup> 未満であることを検査します。</p>
+<h2 id="phase">v0.7　破壊・電析・多相組織</h2>
+<h3>亀裂の不可逆性を調べる</h3>
+<p><code>crack_step</code> は平面ひずみの変位と AT2 損傷を交互に解きます。正の主ひずみから求めた引張エネルギーの最大値を要素ごとに残し、剛性は等方的に低下させます。完全に壊れた節点は <code>fracture_seeded</code> で損傷 1 に固定し、他の節点では前ステップの損傷を下限とします。閉口による剛性回復は含みません。</p>
+<p><code>crack</code> の切欠き前方で、変位 0.02 のとき損傷は 0.532、反力は 8.596 です。完全除荷すると反力は 0 になり、損傷は 0.532 のままです。例は粗いメッシュなので、破壊靱性の評価には長さ尺度に対する要素寸法の依存性を確認してください。</p>
+<h3>突起の成長と溶解を計算する</h3>
+<p><code>plating_step</code> は金属相分率 u の二重井戸ポテンシャルと勾配エネルギーを電圧に換算します。金属を等電位とし、電解質のオーム伝導と濃度依存 Butler–Volmer 反応を Newton 法で解きます。反応面積密度は 6u(1−u) × <code>enhancement</code> / <code>width</code> です。冒頭の例では損傷 d に対して 1 + 1.5d を仮定しました。</p>
+<p>正電流を溶解とし、Faraday 則でイオン濃度と金属相を逆向きに更新してから、閉じた領域でイオンを拡散させます。相分率が [0,1] を外れる場合やイオンが枯渇する場合は時間刻みを減らしてください。電解質は有効伝導率と拡散係数で表し、この例では多成分 PNP と同時には解いていません。</p>
+<h3>3 相の体積分率を追う</h3>
+<p><code>grain_step</code> は各粒の分率 f を 2f−1 に写して Allen–Cahn 方程式を解き、各節点で非負かつ合計 1 となるように射影します。<code>grains</code> では中央の粒の面積率が 12 ステップで 14.58 % から 9.57 % まで減少します。相ごとの体積は保存しません。粒ごとに異なる界面エネルギーや結晶方位は未対応です。</p>
+<footer><a href="./">全 24 例へ</a>　·　<a href="advanced.html#eis">EIS 順解析と Zairyo 連携</a>　·　<a href="https://github.com/ks250206/yoso">GitHub</a></footer>
+</main>
+</html>

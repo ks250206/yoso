@@ -1,0 +1,30 @@
+import yoso as y
+fn main() -> Result[Unit,String] effects { Console } {
+  let m = y.rectangle(1.0,1.0,6,6)?
+  let pts = m.vertices()
+  let cells = m.cells()
+  let mat = y.Material { young: 1000.0, poisson: 0.2, free_strain: 0.0 }
+  let a = y.Brittle { materials: Array.filled(cells.len(),mat), gc: 0.3, length: 0.25, residual: 0.001 }
+  let mut damage = Array.filled(pts.len(),0.0)
+  for i in 0..<pts.len() {
+    if pts[i].y == 0.5 && pts[i].x < 0.2 { damage[i] = 1.0 }
+  }
+  let mut state = y.CrackState { damage: damage, history: Array.filled(cells.len(),0.0) }
+  println("extension,force,tip_damage,iterations")
+  for dy in [0.005,0.01,0.015,0.02,0.01,0.0] {
+    let mut bc = [y.fix(0,0.0)]
+    for i in 0..<pts.len() {
+      if pts[i].y == 0.0 || pts[i].y == 1.0 { bc = bc.push(y.fix(2*i+1,dy*pts[i].y)) }
+    }
+    let tol = y.Tolerance { absolute: 1e-6, relative: 0.0, limit: 80 }
+    let r = y.crack_step(m,a,state,Array.filled(2*pts.len(),0.0),bc,1.0,tol)?
+    let mut force = 0.0
+    for i in 0..<pts.len() {
+      if pts[i].y == 1.0 { force += r.body.reactions[2*i+1] }
+      assert r.state.damage[i] >= state.damage[i]
+    }
+    state = r.state
+    println(dy.to_string()+","+force.to_string()+","+state.damage[23].to_string()+","+r.feedback.iterations.to_string())
+  }
+  Ok(())
+}

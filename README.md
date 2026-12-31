@@ -1,8 +1,8 @@
 # yoso（要素）
 
-純 Shiki の汎用有限要素ライブラリ v0.6.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
+純 Shiki の汎用有限要素ライブラリ v0.7.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
 
-[v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
+[v0.5–0.7 の実践ガイドと Li 電析ビューア](https://ks250206.github.io/yoso/research.html) · [v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
 
 | 例題 | 学べること | 検証量 |
 | --- | --- | --- |
@@ -11,6 +11,9 @@
 | [cap](examples/cap/src/main.shiki) | せん断と圧密の連成 | 降伏面と硬化 |
 | [sliding](examples/sliding/src/main.shiki) | 大滑りと界面剥離 | 接触相手と損傷履歴 |
 | [electrolyte](examples/electrolyte/src/main.shiki) | 多成分電解質 | 電位分布と物質収支 |
+| [plating](examples/plating/src/main.shiki) | 電析と溶解 | 界面形状と Li 収支 |
+| [crack](examples/crack/src/main.shiki) | 変位と破壊の交互反復 | 損傷の不可逆性 |
+| [grains](examples/grains/src/main.shiki) | 多相粒成長 | 各相の体積分率 |
 | [adaptive](examples/adaptive/src/main.shiki) | 適応メッシュ | 誤差指標と細分化 |
 | [cylinder](examples/cylinder/src/main.shiki) | 軸対称円柱 | 電流・周方向応力 |
 | [large](examples/large/src/main.shiki) | 疎行列・三重対角系 | 残差と解析解 |
@@ -65,13 +68,17 @@ fn main() -> Result[Unit, String] effects { Console } {
 
 | モジュール | 主な API |
 | --- | --- |
+| [study](src/study.shiki) / [weak](src/weak.shiki) | integrate_time, sweep_grid, identify, weak_form, error_norms, convergence_rate |
+| [cap](src/cap.shiki) / [sliding](src/sliding.shiki) | cam_clay, slide |
+| [electrolyte](src/electrolyte.shiki) | pnp_step, activity_rate |
+| [crack](src/crack.shiki) / [plating](src/plating.shiki) / [grains](src/grains.shiki) | crack_step, plating_step, grain_step |
 | [adapt](src/adapt.shiki) / [highorder](src/highorder.shiki) | estimate_error, adapt_mesh, refine, p2, lagrange |
 | [axis](src/axis.shiki) | axis_system, axis_pressure, axis_solid |
 | [iterative](src/iterative.shiki) | sparse_solve, chain_solve |
 | [finite](src/finite.shiki) / [joint](src/joint.shiki) | finite_step, powder_update, coulomb, contact_resistance |
 | [device](src/device.shiki) | Device, DeviceState, device_step |
 | [frequency](src/frequency.shiki) | harmonic, ac_field, linearized_port, impedance |
-| [phase](src/phase.shiki) | allen_cahn, cahn_hilliard, fracture_phase |
+| [phase](src/phase.shiki) | allen_cahn, cahn_hilliard, fracture_phase, fracture_seeded |
 | [nonlinear](src/nonlinear.shiki) | newton, couple, Tolerance |
 | [rheology](src/rheology.shiki) | Alloy, History, virgin, update_material |
 | [mechanics](src/mechanics.shiki) | Stop, LoadStep, unloaded, mechanical_step |
@@ -95,6 +102,8 @@ fn main() -> Result[Unit, String] effects { Console } {
 - 微小ひずみの mechanical_step は J2 弾塑性・クリープ・剛体面。finite_step は圧縮性 neo-Hookean 材料、体積硬化型の圧密、対応節点間の小滑り摩擦接触を扱います。拘束後の接線は正定値を仮定します。
 - device_step は電気・熱・微小ひずみ力学を準静的に解き、輸送ステップごとに温度と濃度の両方を収束させます。有限変形経路とは別です。
 - EIS 順解析の結果は Hz、Ω、符号付き虚部で出力します。[Zairyo 連携例](integrations/zairyo) で Spectrum.new と Nyquist 描画を実行できます。スペクトルの解析・等価回路フィット・DRT は Zairyo が担当します。
+- cam_clay は比例三軸載荷の材料点更新、slide は 2D の点と折れ線の接触力・剥離履歴の評価です。finite_step への自動組み込みはありません。
+- pnp_step は多成分輸送と Poisson 方程式の反復解法です。plating_step は等電位の金属と電解質の有効伝導・拡散を仮定します。例題では平面ひずみ AT2 で求めた損傷を電析の反応面積に一方向で反映します。デンドライトの自発核生成や短絡時間の予測は未検証です。
 - 数値例の物性値は仮定値です。実験への適用前に物性同定とメッシュ・時間刻み・接触剛性・収束許容値の感度確認が必要です。
 
 MIT License

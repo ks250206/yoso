@@ -1,4 +1,5 @@
 import fem
+import std.sparse as sp
 import electrode
 import transport
 import nonlinear as nl
@@ -26,7 +27,7 @@ pub fn activity_rate(a: electrode.Kinetics, eta: F64, temperature: F64, activity
   electrode.butler_volmer(law,eta-eq,temperature)
 }
 
-fn potential(m: fem.Mesh, a: Electrolyte, x: Array[F64]) -> Result[Array[F64],String] {
+fn potential(m: fem.Mesh, k: sp.CSR, a: Electrolyte, x: Array[F64]) -> Result[Array[F64],String] {
   let n = m.vertices().len()
   let mut rho = a.background
   for j in 0..<a.ions.len() {
@@ -36,16 +37,15 @@ fn potential(m: fem.Mesh, a: Electrolyte, x: Array[F64]) -> Result[Array[F64],St
   for e in m.cells() {
     for i in e.nodes { b[i] = b[i]+rho[i]*e.measure/e.nodes.len().to_f64() }
   }
-  let k = fem.assemble(m,a.permittivity,Array.filled(m.cells().len(),0.0))?.stiffness
   let sys = fem.System { stiffness: k, load: b }
   Ok(sys.solve(a.voltage)?.values)
 }
 
 // Use the current iterate for space charge and shared site exclusion.
 // Always advance from the same old concentrations within this time step.
-fn sweep(m: fem.Mesh, a: Electrolyte, old: Array[Array[F64]], dt: F64, x: Array[F64]) -> Result[Array[F64],String] {
+fn sweep(m: fem.Mesh, k: sp.CSR, a: Electrolyte, old: Array[Array[F64]], dt: F64, x: Array[F64]) -> Result[Array[F64],String] {
   let n = m.vertices().len()
-  let phi = potential(m,a,x)?
+  let phi = potential(m,k,a,x)?
   let mut excess = Array.filled(n,0.0)
   if a.sites > 0.0 {
     for i in 0..<n {
@@ -74,16 +74,18 @@ pub fn pnp_step(m: fem.Mesh, a: Electrolyte, old: Array[Array[F64]], dt: F64,
      !(a.temperature > 0.0 && a.temperature.is_finite() && a.sites >= 0.0 && a.sites.is_finite()) {
     return Err("invalid electrolyte")
   }
+  let base = fem.assemble(m,a.permittivity,Array.filled(m.cells().len(),0.0))?
+  fem.check_anchors(base,a.voltage,[])?
   let mut x: Array[F64] = []
   for j in 0..<a.ions.len() {
     let ion = a.ions[j]
     if old[j].len() != n || ion.log_gamma.len() != n || !ion.charge.is_finite() { return Err("invalid ion") }
     for v in old[j] { x = x.push(v) }
   }
-  let f = fn(trial: Array[F64]) { sweep(m,a,old,dt,trial) }
+  let f = fn(trial: Array[F64]) { sweep(m,base.stiffness,a,old,dt,trial) }
   let fp = nl.couple(x,relaxation,tol,f)?
   // Return the unrelaxed transport solution to retain the source balance.
-  let c = sweep(m,a,old,dt,fp.values)?
+  let c = sweep(m,base.stiffness,a,old,dt,fp.values)?
   if a.sites > 0.0 {
     for i in 0..<n {
       let mut total = 0.0
@@ -93,5 +95,5 @@ pub fn pnp_step(m: fem.Mesh, a: Electrolyte, old: Array[Array[F64]], dt: F64,
   }
   let mut out: Array[Array[F64]] = []
   for j in 0..<a.ions.len() { out = out.push(c.slice(j*n,(j+1)*n).ok_or("ion field size")?) }
-  Ok(IonResult { potential: potential(m,a,c)?, concentration: out, iterations: fp.iterations, mismatch: fp.mismatch })
+  Ok(IonResult { potential: potential(m,base.stiffness,a,c)?, concentration: out, iterations: fp.iterations, mismatch: fp.mismatch })
 }

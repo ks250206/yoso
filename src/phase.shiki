@@ -96,6 +96,13 @@ pub fn cahn_hilliard(m: fem.Mesh, model: Phase, old: Array[F64], dt: F64) -> Res
 
 /// AT2 damage subproblem driven by a user-supplied cell tensile energy history.
 pub fn fracture_phase(m: fem.Mesh, driving: Array[F64], gc: F64, length: F64) -> Result[Array[F64],String] {
+  fracture_seeded(m,driving,gc,length,[])
+}
+
+/// Hold fully fractured nodes at d=1 when solving the damage equation.
+pub fn fracture_seeded(m: fem.Mesh, driving: Array[F64], gc: F64, length: F64, seed: Array[Int]) -> Result[Array[F64],String] {
+  let mut fixed: Array[fem.Fixed] = []
+  for i in seed { fixed = fixed.push(fem.fix(i,1.0)) }
   let count = m.cells().len()
   if driving.len() != count || !(gc > 0.0 && length > 0.0) { return Err("invalid fracture data") }
   let base = fem.assemble(m,Array.filled(count,gc*length),Array.filled(count,0.0))?
@@ -115,5 +122,5 @@ pub fn fracture_phase(m: fem.Mesh, driving: Array[F64], gc: F64, length: F64) ->
     }
   }
   let sys = fem.System { stiffness: sp.csr(a.rows,a.cols,a.offsets,a.columns,data)?, load: b }
-  Ok(sys.solve([])?.values)
+  Ok(sys.solve(fixed)?.values)
 }
