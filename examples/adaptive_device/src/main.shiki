@@ -1,0 +1,35 @@
+import yoso as y
+
+async fn main() -> Result[Unit,String] effects { Async, Console } {
+  let args = await Cli.args()?
+  let diffusivity = args.get(0).unwrap_or("1e-11").to_f64().ok_or("expected diffusion coefficient")?
+  let m = y.rectangle(1e-4,2e-5,4,1)?
+  let n = m.vertices().len()
+  let count = m.cells().len()
+  let faces = y.exterior(m)?
+  let left = y.on_plane(m,faces,0,0.0,1e-12)?
+  let right = y.on_plane(m,faces,0,1e-4,1e-12)?
+  let law = y.Kinetics { exchange: 10.0, alpha: 0.5, electrons: 1, activation: 25000.0, reference: 300.0 }
+  let plus = y.Electrode { faces: left, metal: 0.03, equilibrium: 0.0, law: law }
+  let minus = y.Electrode { faces: right, metal: 0.0, equilibrium: 0.0, law: law }
+  let mut fixed = y.prescribe(faces,2,1,0.0)?
+  for f in y.prescribe(left,2,0,0.0)? { fixed = fixed.push(f) }
+  for f in y.prescribe(right,2,0,0.0)? { fixed = fixed.push(f) }
+  let e = y.Material { young: 30e9, poisson: 0.25, free_strain: 0.0 }
+  let alloy = y.Alloy { elastic: e, yield_stress: 5e7, hardening: 1e9, rate: 0.0, reference: 1e7, exponent: 1.0 }
+  let load = y.LoadStep { domain: m, materials: Array.filled(count,alloy), forces: Array.filled(2*n,0.0), fixed: fixed, stops: [], dt: 1.0 }
+  let conductor = y.Conductor { sigma: 0.1, thermal: 1.0, reference: 300.0, activation: 20000.0 }
+  let model = y.Device { load: load, conductors: Array.filled(count,conductor), electrodes: [plus,minus],
+                         cooling: [y.convection(right,2.0,300.0)], sink: [], diffusivity: Array.filled(count,diffusivity),
+                         omega: 1.3e-5, charge: 1.0, reference_c: 1000.0, expansion: 1e-5, reference_t: 300.0 }
+  let mut state = y.DeviceState { body: y.unloaded(m), potential: Array.filled(n,0.015),
+                                  concentration: Array.filled(n,1000.0), temperature: Array.filled(n,300.0) }
+  let initial = y.integral(m,state.concentration)?
+  let tol = y.Tolerance { absolute: 1e-13, relative: 1e-10, limit: 60 }
+  let opt = y.TimeControl { initial: 5.0, minimum: 0.001, maximum: 5.0, absolute: 1e-6, relative: 1e-6, attempts: 300 }
+  let out = y.device_until(model,state,0.0,5.0,opt,0.75,tol,y.tolerance(),y.tolerance())?
+  assert (y.integral(m,out.state.concentration)?/initial-1.0).abs() < 1e-8
+  println("time_s,normalized_error")
+  for i in 0..<out.errors.len() { println(out.times[i+1].to_string()+","+out.errors[i].to_string()) }
+  Ok(())
+}

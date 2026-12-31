@@ -186,6 +186,12 @@
     "description": ""
   },
   {
+    "name": "Evolution",
+    "source": "timeloop",
+    "signature": "pub struct Evolution[T] { pub state: T, pub times: Array[F64], pub rejected: Int, pub errors: Array[F64] }",
+    "description": ""
+  },
+  {
     "name": "Exchange",
     "source": "diffusion",
     "signature": "pub struct Exchange { pub faces: Array[boundary.Facet], pub input: F64, pub h: F64, pub ambient: F64, }",
@@ -540,6 +546,12 @@
     "description": ""
   },
   {
+    "name": "Transfer",
+    "source": "transfer",
+    "signature": "pub struct Transfer { pub model: exchange.Model, pub parent: Array[Int], pub ends: Array[Array[Int]], pub nodes: Int, pub cells: Int, }",
+    "description": ""
+  },
+  {
     "name": "Vector",
     "source": "exchange",
     "signature": "pub struct Vector { pub name: String, pub data: Array[g.Vec3] }",
@@ -708,10 +720,22 @@
     "description": "Iterate the diffuse reaction area and swelling-driven fracture to convergence.\nThe returned charge is cumulative, positive on dissolution."
   },
   {
+    "name": "cycle_until",
+    "source": "timeloop",
+    "signature": "pub fn cycle_until(m: fem.Mesh, a: cycling.CycleModel, s: cycling.CycleState, bias: F64, end: F64, opt: study.TimeControl, relax: F64, et: nl.Tolerance, mt: nl.Tolerance, outer: nl.Tolerance) -> Result[Evolution[cycling.CycleState],String]",
+    "description": ""
+  },
+  {
     "name": "device_step",
     "source": "device",
     "signature": "pub fn device_step(model: Device, old: DeviceState, relaxation: F64, etol: nl.Tolerance, ftol: nl.Tolerance, outer: nl.Tolerance) -> Result[DeviceResult,String]",
     "description": "Iterate two scaled feedback fields. All trials restart at the same committed time."
+  },
+  {
+    "name": "device_until",
+    "source": "timeloop",
+    "signature": "pub fn device_until(a: device.Device, s: device.DeviceState, start: F64, end: F64, opt: study.TimeControl, relax: F64, et: nl.Tolerance, mt: nl.Tolerance, outer: nl.Tolerance) -> Result[Evolution[device.DeviceState],String]",
+    "description": ""
   },
   {
     "name": "drift_step",
@@ -748,6 +772,12 @@
     "source": "adapt",
     "signature": "pub fn estimate_error(m: fem.Mesh, u: Array[F64]) -> Result[Array[F64],String]",
     "description": "Volume-weighted recovered-gradient indicator. This is not a certified bound."
+  },
+  {
+    "name": "evolve",
+    "source": "timeloop",
+    "signature": "pub fn evolve[T](initial: T, start: F64, end: F64, opt: study.TimeControl, step: fn(T,F64,F64) -> Result[T,String], observe: fn(T) -> Array[F64]) -> Result[Evolution[T],String]",
+    "description": "First-order step doubling for complete history-bearing states. End an\ninterval at every discontinuity in loading. Rejected trials never commit."
   },
   {
     "name": "exterior",
@@ -832,6 +862,12 @@
     "source": "diffusion",
     "signature": "pub fn inflow(faces: Array[boundary.Facet], input: F64) -> Exchange",
     "description": ""
+  },
+  {
+    "name": "inherit_cells",
+    "source": "transfer",
+    "signature": "pub fn inherit_cells[T](r: Transfer, source: Array[T]) -> Result[Array[T],String]",
+    "description": "Piecewise constant cell data, including constitutive histories."
   },
   {
     "name": "integral",
@@ -942,6 +978,12 @@
     "description": "Linear interpolation inside the mesh. No extrapolation."
   },
   {
+    "name": "prolong",
+    "source": "transfer",
+    "signature": "pub fn prolong(r: Transfer, source: Array[F64], components: Int) -> Result[Array[F64],String]",
+    "description": "P1 prolongation, interleaved components. Preserves integrals on the same domain."
+  },
+  {
     "name": "quadrature",
     "source": "forms",
     "signature": "pub fn quadrature(m: fem.Mesh, cell: Int) -> Result[Array[QuadraturePoint],String]",
@@ -970,6 +1012,12 @@
     "source": "adapt",
     "signature": "pub fn refine(m: fem.Mesh, u: Array[F64], indicators: Array[F64], fraction: F64) -> Result[Refinement,String]",
     "description": "Mark by fraction of maximum, then bisect each marked longest edge in\nevery incident simplex. Shared edges are processed in global ID order."
+  },
+  {
+    "name": "refine_model",
+    "source": "transfer",
+    "signature": "pub fn refine_model(old: exchange.Model, field: Array[F64], fraction: F64) -> Result[Transfer,String]",
+    "description": "Mark by recovered gradient. Propagate exterior tags by topological ancestry,\nnever by spatial proximity (coincident faces may belong to distinct bodies)."
   },
   {
     "name": "restore_cycle",
@@ -1041,6 +1089,18 @@
     "name": "tolerance",
     "source": "nonlinear",
     "signature": "pub fn tolerance() -> Tolerance",
+    "description": ""
+  },
+  {
+    "name": "transfer_cycle",
+    "source": "transfer",
+    "signature": "pub fn transfer_cycle(r: Transfer, s: cycling.CycleState) -> Result[cycling.CycleState,String]",
+    "description": ""
+  },
+  {
+    "name": "transfer_mechanics",
+    "source": "transfer",
+    "signature": "pub fn transfer_mechanics(r: Transfer, s: mechanics.MechanicalState) -> Result[mechanics.MechanicalState,String]",
     "description": ""
   },
   {

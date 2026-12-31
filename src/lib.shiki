@@ -32,3 +32,5 @@ pub import plating.{Plating, Deposit, PlatingResult, plating_step}
 pub import bench.{Panel, PanelResult, read_panel, write_panel, solve_panel}
 pub import cycling.{CycleModel, CycleState, CycleResult, inventory, cycle_step}
 pub import checkpoint.{save_cycle, restore_cycle}
+pub import transfer.{Transfer, refine_model, inherit_cells, prolong, transfer_mechanics, transfer_cycle}
+pub import timeloop.{Evolution, evolve, cycle_until, device_until}

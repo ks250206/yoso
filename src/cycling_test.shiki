@@ -1,3 +1,5 @@
+import timeloop as tl
+import study
 import checkpoint as cp
 import cycling as cy
 import crack
@@ -76,5 +78,15 @@ fn initial() -> cy.CycleState {
   let next = cy.cycle_step(m,a,copy,-0.01,500.0,1.0,t,t,t)?
   let direct = cy.cycle_step(m,a,r.state,-0.01,500.0,1.0,t,t,t)?
   assert cp.save_cycle(m,a,next.state)? == cp.save_cycle(m,a,direct.state)?
+  Ok(())
+}
+
+@test fn adaptive_cycle_retries() -> Result[Unit,String] {
+  let t = nl.tolerance()
+  let opt = study.TimeControl { initial: 1000.0, minimum: 1.0, maximum: 1000.0, absolute: 1e-5, relative: 0.0, attempts: 200 }
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  let out = tl.cycle_until(m,fixture(2.0),initial(),0.02,1000.0,opt,1.0,t,t,t)?
+  assert out.rejected > 0 && (out.state.time-1000.0).abs() < 1e-8
+  assert (cy.inventory(m,out.state.deposit,0.1)?-6.0).abs() < 1e-10
   Ok(())
 }

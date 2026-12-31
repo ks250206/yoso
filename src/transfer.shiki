@@ -1,0 +1,80 @@
+import adapt
+import exchange
+import boundary
+import cycling
+import plating
+import crack
+import mechanics
+import rheology
+
+pub struct Transfer {
+  pub model: exchange.Model, pub parent: Array[Int], pub ends: Array[Array[Int]],
+  pub nodes: Int, pub cells: Int,
+}
+
+/// Mark by recovered gradient. Propagate exterior tags by topological ancestry,
+/// never by spatial proximity (coincident faces may belong to distinct bodies).
+pub fn refine_model(old: exchange.Model, field: Array[F64], fraction: F64) -> Result[Transfer,String] {
+  let m = old.domain
+  let n = m.vertices().len()
+  let cells = m.cells()
+  if old.regions.len() != cells.len() { return Err("missing material regions") }
+  let (r,ends) = adapt.split_edges(m,field,adapt.estimate_error(m,field)?,fraction)?
+  let mut tags: Map[String,Int] = Map.new()
+  for f in old.faces {
+    boundary.check_face(m,f)?
+    let key = boundary.face_key(f.nodes)
+    if tags.get(key).is_some() { return Err("duplicate source facet") }
+    tags = tags.insert(key,f.tag)
+  }
+  let mut regions: Array[Int] = []
+  for p in r.parent { regions = regions.push(old.regions[p]) }
+  let mut faces: Array[boundary.Facet] = []
+  for f in boundary.exterior(r.mesh)? {
+    let mut support: Array[Int] = []
+    for i in f.nodes {
+      let ids = if i < n { [i] } else { ends[i-n] }
+      for j in ids {
+        let mut found = false
+        for k in support { if k == j { found = true } }
+        if !found { support = support.push(j) }
+      }
+    }
+    if support.len() != m.dimension() { return Err("ambiguous facet ancestry") }
+    let t = tags.get(boundary.face_key(support)).unwrap_or(0)
+    faces = faces.push(boundary.Facet { nodes: f.nodes, owner: f.owner, tag: t, measure: f.measure, normal: f.normal })
+  }
+  let model = exchange.Model { domain: r.mesh, regions: regions, faces: faces }
+  Ok(Transfer { model: model, parent: r.parent, ends: ends, nodes: n, cells: cells.len() })
+}
+
+/// Piecewise constant cell data, including constitutive histories.
+pub fn inherit_cells[T](r: Transfer, source: Array[T]) -> Result[Array[T],String] {
+  if source.len() != r.cells { return Err("invalid old cell count") }
+  let mut out: Array[T] = []
+  for j in r.parent { out = out.push(source.get(j).ok_or("invalid parent")?) }
+  Ok(out)
+}
+
+/// P1 prolongation, interleaved components. Preserves integrals on the same domain.
+pub fn prolong(r: Transfer, source: Array[F64], components: Int) -> Result[Array[F64],String] {
+  if components < 1 || source.len() != r.nodes*components { return Err("invalid old field") }
+  let mut out = source
+  for e in r.ends {
+    if e.len() != 2 || e[0] < 0 || e[1] < 0 || e[0] >= r.nodes || e[1] >= r.nodes { return Err("invalid edge") }
+    for k in 0..<components { out = out.push(0.5*(source[e[0]*components+k]+source[e[1]*components+k])) }
+  }
+  Ok(out)
+}
+
+pub fn transfer_mechanics(r: Transfer, s: mechanics.MechanicalState) -> Result[mechanics.MechanicalState,String] {
+  let h: Array[rheology.History] = inherit_cells(r,s.history)?
+  Ok(mechanics.MechanicalState { u: prolong(r,s.u,r.model.domain.dimension())?, history: h })
+}
+
+pub fn transfer_cycle(r: Transfer, s: cycling.CycleState) -> Result[cycling.CycleState,String] {
+  let d = s.deposit
+  let next = plating.Deposit { metal: prolong(r,d.metal,1)?, ions: prolong(r,d.ions,1)?, potential: prolong(r,d.potential,1)? }
+  let f = crack.CrackState { damage: prolong(r,s.fracture.damage,1)?, history: inherit_cells(r,s.fracture.history)? }
+  Ok(cycling.CycleState { time: s.time, charge: s.charge, deposit: next, fracture: f })
+}

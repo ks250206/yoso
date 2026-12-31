@@ -1,0 +1,104 @@
+import study
+import cycling
+import nonlinear as nl
+import device
+import mechanics
+import fem
+
+pub struct Evolution[T] { pub state: T, pub times: Array[F64], pub rejected: Int, pub errors: Array[F64] }
+
+fn estimate[T](s: T, t: F64, h: F64, opt: study.TimeControl, step: fn(T,F64,F64) -> Result[T,String],
+               observe: fn(T) -> Array[F64]) -> Result[(T,F64),String] {
+  let coarse = step(s,t,h)?
+  let mid = step(s,t,h/2.0)?
+  let fine = step(mid,t+h/2.0,h/2.0)?
+  let a = observe(coarse)
+  let b = observe(fine)
+  if a.len() == 0 || a.len() != b.len() { return Err("invalid error monitor") }
+  let mut err = 0.0
+  for i in 0..<b.len() {
+    let diff = (a[i]-b[i]).abs()/(opt.absolute+opt.relative*a[i].abs().max(b[i].abs()))
+    if !diff.is_finite() { return Err("invalid local error") }
+    err = err.max(diff)
+  }
+  Ok((fine,err))
+}
+
+/// First-order step doubling for complete history-bearing states. End an
+/// interval at every discontinuity in loading. Rejected trials never commit.
+pub fn evolve[T](initial: T, start: F64, end: F64, opt: study.TimeControl,
+                 step: fn(T,F64,F64) -> Result[T,String], observe: fn(T) -> Array[F64]) -> Result[Evolution[T],String] {
+  if !(start.is_finite() && end.is_finite() && end > start && opt.minimum > 0.0 &&
+       opt.minimum <= opt.initial && opt.initial <= opt.maximum && opt.maximum.is_finite() &&
+       opt.absolute > 0.0 && opt.absolute.is_finite() && opt.relative >= 0.0 && opt.relative.is_finite()) {
+    return Err("invalid step controls")
+  }
+  let mut s = initial
+  let mut t = start
+  let mut times = [t]
+  let mut errors: Array[F64] = []
+  let mut rejected = 0
+  let mut h = opt.initial
+  for _ in 0..<opt.attempts {
+    h = h.min(end-t)
+    if t+h/2.0 <= t { return Err("step underflow") }
+    let mut factor = 0.5
+    let mut reason = "local error exceeds tolerance"
+    match estimate(s,t,h,opt,step,observe) {
+      Ok(pair) => {
+        let (next,error) = pair
+        factor = (0.9/error.max(1e-16).sqrt()).max(0.1).min(2.0)
+        if error <= 1.0 {
+          s = next
+          t = if h == end-t { end } else { t+h }
+          times = times.push(t)
+          errors = errors.push(error)
+          if t == end { return Ok(Evolution { state: s, times: times, rejected: rejected, errors: errors }) }
+          h = (h*factor).max(opt.minimum).min(opt.maximum)
+          continue
+        }
+      },
+      Err(msg) => { reason = msg },
+    }
+    if h <= opt.minimum { return Err(reason) }
+    rejected += 1
+    h = (h*factor).max(opt.minimum)
+  }
+  Err("adaptive attempt limit")
+}
+
+fn monitor(s: cycling.CycleState, reference: F64) -> Array[F64] {
+  let mut x = s.deposit.metal
+  for v in s.deposit.ions { x = x.push(v/reference) }
+  for v in s.fracture.damage { x = x.push(v) }
+  x
+}
+
+pub fn cycle_until(m: fem.Mesh, a: cycling.CycleModel, s: cycling.CycleState, bias: F64, end: F64,
+                   opt: study.TimeControl, relax: F64, et: nl.Tolerance, mt: nl.Tolerance,
+                   outer: nl.Tolerance) -> Result[Evolution[cycling.CycleState],String] {
+  let step = fn(x: cycling.CycleState,t: F64,h: F64) -> Result[cycling.CycleState,String] {
+    Ok(cycling.cycle_step(m,a,x,bias,h,relax,et,mt,outer)?.state)
+  }
+  let obs = fn(x: cycling.CycleState) { monitor(x,a.cell.reference) }
+  evolve(s,s.time,end,opt,step,obs)
+}
+
+pub fn device_until(a: device.Device, s: device.DeviceState, start: F64, end: F64, opt: study.TimeControl,
+                    relax: F64, et: nl.Tolerance, mt: nl.Tolerance, outer: nl.Tolerance) -> Result[Evolution[device.DeviceState],String] {
+  let step = fn(x: device.DeviceState,t: F64,h: F64) -> Result[device.DeviceState,String] {
+    let l = a.load
+    let load = mechanics.LoadStep { domain: l.domain, materials: l.materials, forces: l.forces, fixed: l.fixed, stops: l.stops, dt: h }
+    let b = device.Device { load: load, conductors: a.conductors, electrodes: a.electrodes, cooling: a.cooling, sink: a.sink,
+      diffusivity: a.diffusivity, omega: a.omega, reference_c: a.reference_c, charge: a.charge, expansion: a.expansion, reference_t: a.reference_t }
+    Ok(device.device_step(b,x,relax,et,mt,outer)?.state)
+  }
+  let obs = fn(x: device.DeviceState) {
+    let mut v: Array[F64] = []
+    for c in x.concentration { v = v.push(c/a.reference_c) }
+    for k in x.temperature { v = v.push(k/a.reference_t) }
+    for h in x.body.history { v = v.push(h.equivalent_plastic).push(h.equivalent_creep) }
+    v
+  }
+  evolve(s,start,end,opt,step,obs)
+}

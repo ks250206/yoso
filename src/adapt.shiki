@@ -41,6 +41,12 @@ pub fn estimate_error(m: fem.Mesh, u: Array[F64]) -> Result[Array[F64],String] {
 /// Mark by fraction of maximum, then bisect each marked longest edge in
 /// every incident simplex. Shared edges are processed in global ID order.
 pub fn refine(m: fem.Mesh, u: Array[F64], indicators: Array[F64], fraction: F64) -> Result[Refinement,String] {
+  let (r,_) = split_edges(m,u,indicators,fraction)?
+  Ok(r)
+}
+
+pub fn split_edges(m: fem.Mesh, u: Array[F64], indicators: Array[F64], fraction: F64) -> Result[(Refinement,Array[Array[Int]]),String] {
+  let mut ends: Array[Array[Int]] = []
   let cells = m.cells()
   let mut points = m.vertices()
   let n = points.len()
@@ -72,6 +78,7 @@ pub fn refine(m: fem.Mesh, u: Array[F64], indicators: Array[F64], fraction: F64)
     }
     let key = boundary.face_key([a,b])
     if !mid.get(key).is_some() {
+      ends = ends.push([a,b])
       mid = mid.insert(key,points.len())
       points = points.push(points[a].add(points[b]).scale(0.5))
       values = values.push(0.5*(u[a]+u[b]))
@@ -111,7 +118,7 @@ pub fn refine(m: fem.Mesh, u: Array[F64], indicators: Array[F64], fraction: F64)
       }
     }
   }
-  Ok(Refinement { mesh: fem.mesh(points,out)?, parent: parent, values: values })
+  Ok((Refinement { mesh: fem.mesh(points,out)?, parent: parent, values: values },ends))
 }
 
 pub fn adapt_mesh(m: fem.Mesh, values: Array[F64], fraction: F64) -> Result[Refinement,String] {
