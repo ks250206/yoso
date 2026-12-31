@@ -1,0 +1,82 @@
+import fem
+
+/// Rectangular two-material sample in SI. labels are row major, bottom row first.
+/// left and right are inclusive column indices on the upper electrode.
+pub struct Panel {
+  pub nx: Int, pub ny: Int, pub width: F64, pub height: F64,
+  pub left: Int, pub right: Int, pub voltage: F64, pub base: F64,
+  pub sigma: Array[F64], pub thermal: Array[F64], pub labels: Array[Int],
+}
+pub struct PanelResult {
+  pub domain: fem.Mesh, pub electric: fem.Field, pub heat: fem.Field,
+  pub current: F64, pub power: F64, pub cooling: F64,
+}
+
+fn validate(p: Panel) -> Result[Unit,String] {
+  if p.nx < 1 || p.nx > 64 || p.ny < 1 || p.ny > 64 || p.left < 0 || p.right > p.nx ||
+     p.left >= p.right || p.labels.len() != p.nx*p.ny || p.sigma.len() != 2 || p.thermal.len() != 2 ||
+     !p.voltage.is_finite() { return Err("invalid panel or contact span") }
+  for v in [p.width,p.height,p.base,p.sigma[0],p.sigma[1],p.thermal[0],p.thermal[1]] {
+    if !(v > 0.0 && v.is_finite()) { return Err("expected positive dimensions, K and conductivities") }
+  }
+  for i in p.labels { if i != 0 && i != 1 { return Err("unknown material") } }
+  Ok(())
+}
+
+/// Read the versioned single-row model exported by the browser workbench.
+pub fn read_panel(text: String) -> Result[Panel,String] {
+  let w = text.trim().split(",")
+  if w.len() < 14 || w[0] != "Y1" { return Err("expected Y1 panel") }
+  let mut tags: Array[Int] = []
+  for i in 13..<w.len() { tags = tags.push(w[i].to_int().ok_or("invalid region")?) }
+  let mut z: Array[F64] = []
+  for i in 5..<13 { z = z.push(w[i].to_f64().ok_or("invalid property")?) }
+  let p = Panel { nx: w[1].to_int().ok_or("invalid nx")?, ny: w[2].to_int().ok_or("invalid ny")?,
+    left: w[3].to_int().ok_or("invalid left")?, right: w[4].to_int().ok_or("invalid right")?,
+    width: z[0], height: z[1], voltage: z[2], base: z[3], sigma: [z[4],z[5]], thermal: [z[6],z[7]], labels: tags }
+  validate(p)?
+  Ok(p)
+}
+
+pub fn write_panel(p: Panel) -> Result[String,String] {
+  validate(p)?
+  let mut w = ["Y1",p.nx.to_string(),p.ny.to_string(),p.left.to_string(),p.right.to_string()]
+  for v in [p.width,p.height,p.voltage,p.base,p.sigma[0],p.sigma[1],p.thermal[0],p.thermal[1]] { w = w.push(v.to_string()) }
+  for t in p.labels { w = w.push(t.to_string()) }
+  Ok(w.join(","))
+}
+
+/// Grounded isothermal bottom, insulated sides, Joule heat from the P1 electric field.
+/// Current, integrated dissipation and heat removal are per metre of depth.
+pub fn solve_panel(p: Panel) -> Result[PanelResult,String] {
+  validate(p)?
+  let m = fem.rectangle(p.width,p.height,p.nx,p.ny)?
+  let mut bc: Array[fem.Fixed] = []
+  let mut sink: Array[fem.Fixed] = []
+  for i in 0..=p.nx {
+    bc = bc.push(fem.fix(i,0.0))
+    sink = sink.push(fem.fix(i,0.0))
+  }
+  let top = p.ny*(p.nx+1)
+  for i in p.left..=p.right { bc = bc.push(fem.fix(top+i,p.voltage)) }
+  let mut sigma: Array[F64] = []
+  let mut k: Array[F64] = []
+  for t in p.labels {
+    sigma = sigma.push(p.sigma[t]).push(p.sigma[t])
+    k = k.push(p.thermal[t]).push(p.thermal[t])
+  }
+  let e = fem.conduction(m,sigma,Array.filled(k.len(),0.0),bc)?
+  // Solve for the rise to keep the residual independent of the temperature datum.
+  let h = fem.conduction(m,k,e.dissipation,sink)?
+  let mut temp = h.values
+  for i in 0..<temp.len() { temp[i] = temp[i]+p.base }
+  let heat = fem.Field { values: temp, flux: h.flux, reactions: h.reactions, iterations: h.iterations, dissipation: h.dissipation }
+  let mut current = 0.0
+  let mut cooling = 0.0
+  let mut power = 0.0
+  let cells = m.cells()
+  for i in p.left..=p.right { current += e.reactions[top+i] }
+  for i in 0..=p.nx { cooling -= h.reactions[i] }
+  for i in 0..<cells.len() { power += cells[i].measure*e.dissipation[i] }
+  Ok(PanelResult { domain: m, electric: e, heat: heat, current: current, power: power, cooling: cooling })
+}

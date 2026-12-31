@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>電流集中と発熱 | yoso FEM</title>
+<link rel="stylesheet" href="bench.css">
+<script type="module" src="bench.js"></script>
+<header><nav><a class="brand" href="./">△ yoso</a><span>FEM / 2D</span><a href="#help">使い方</a><a href="./">ガイド</a></nav></header>
+<main>
+<div class="row title"><h1>電流集中と発熱</h1><div class="row">
+<button id="reset">初期化</button><button id="open">条件を開く</button><input type="file" id="file" hidden>
+<button id="save">条件を保存 ↓</button></div></div>
+<div class="layout">
+<form id="inputs">
+<h2>試料と電極</h2>
+<div class="pair">
+<label>幅 (mm)<input type="number" id="width" value="2" step="any" min="0.000001" required></label>
+<label>高さ (mm)<input type="number" id="height" value="1" step="any" min="0.000001" required></label>
+<label>横の分割数<input type="number" id="nx" min="1" max="64" value="16" required></label>
+<label>縦の分割数<input type="number" id="ny" min="1" max="64" value="8" required></label>
+<label>電極左端 (列)<input type="number" id="left" value="4" min="0" required></label>
+<label>電極右端 (列)<input type="number" id="right" value="12" min="1" required></label>
+<label>印加電圧 (V)<input type="number" id="voltage" value="0.2" step="any" required></label>
+<label>底面温度 (K)<input type="number" id="base" value="298.15" step="any" min="0.01" required></label>
+</div>
+<h2>物性値</h2>
+<div class="pair"><b>材料 A</b><b>材料 B</b>
+<label>σ (S/m)<input type="number" id="sa" value="5" step="any" min="1e-12" required></label>
+<label>σ (S/m)<input type="number" id="sb" value="0.1" step="any" min="1e-12" required></label>
+<label>k (W/m·K)<input type="number" id="ka" value="2" step="any" min="1e-12" required></label>
+<label>k (W/m·K)<input type="number" id="kb" value="0.4" step="any" min="1e-12" required></label>
+</div>
+<button class="solve" id="solve">解析を実行 →</button>
+</form>
+<section>
+<div class="row"><div id="tabs" class="row" role="group" aria-label="表示量">
+<button data-mode="2" aria-pressed="true">電流密度</button><button data-mode="0">電位</button><button data-mode="1">温度</button><button data-mode="3">材料編集</button>
+</div><label><input type="checkbox" id="mesh" checked> メッシュ</label></div>
+<div class="stage"><canvas id="map" width="1200" height="720" aria-label="二次元断面の解析結果"></canvas></div>
+<div id="bar"></div><div class="row ends"><span id="low"></span><span id="unit"></span><span id="high"></span></div>
+<p id="probe">図上を選択すると座標と値が表示されます。</p>
+<div class="stats"><div>電流 (A/m)<strong id="current">—</strong></div><div>発熱 (W/m)<strong id="power">—</strong></div><div>最高温度 (K)<strong id="peak">—</strong></div></div>
+<div class="row"><output id="status" aria-live="polite">読み込み中</output><button id="csv" disabled>節点 CSV ↓</button></div>
+</section>
+</div>
+<article id="help">
+<h2>計算条件を変える</h2>
+<p>上辺の赤い区間を電極、底面を 0 V の恒温面とします。電極の端は左から 0 始まりの節点番号で指定します。ほかの境界は電気的に絶縁し、底面以外は断熱です。電流と発熱は奥行き 1 m 当たりです。</p>
+<p>「材料編集」でマスを押すと材料 A と B が切り替わります。分割数を変えると、新しいマスの中心にあった材料を使います。「解析を実行」で三角形 P1 要素による定常電気伝導を解き、ジュール発熱を熱伝導に渡します。電位・温度の図は三角形ごとの節点平均、電流密度は要素内の大きさです。最高温度は節点から求めます。</p>
+<h2>Shiki で再現する</h2>
+<p>「条件を保存」で取得した panel.yoso を <a href="https://github.com/ks250206/yoso/tree/main/examples/bench">examples/bench</a> に置いて実行します。ブラウザでも同じ Shiki v0.14.3 のコードを JavaScript にコンパイルしてローカルで計算します。入力データは送信しません。</p>
+<pre>cd examples/bench
+shiki --frontend stage0 run -- "$(cat panel.yoso)" &gt; result.csv
+shiki --frontend stage0 run -- "$(cat panel.yoso)" vtk &gt; result.vtk</pre>
+<p>Y1 形式の行には横・縦の分割数、左右の電極列、幅・高さ（m）、電圧、底面温度、σA、σB、kA、kB、左下から行順の材料番号（0 / 1）が並びます。電極端の局所的なピークは分割数に依存します。材料定数の温度依存性はこのモデルに含みません。</p>
+<a href="shiki-license.txt">Shiki License</a></article>
+</main></html>

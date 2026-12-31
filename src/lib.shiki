@@ -29,3 +29,4 @@ pub import electrolyte.{Ion, Electrolyte, IonResult, activity_rate, pnp_step}
 pub import crack.{Brittle, CrackState, CrackResult, crack_step}
 pub import grains.{Grains, grain_step}
 pub import plating.{Plating, Deposit, PlatingResult, plating_step}
+pub import bench.{Panel, PanelResult, read_panel, write_panel, solve_panel}

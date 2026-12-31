@@ -1,0 +1,37 @@
+import yoso as y
+
+async fn main() -> Result[Unit,String] effects { Async, Console } {
+  let args = await Cli.args()?
+  let p = y.read_panel(args.get(0).unwrap_or("Y1,4,2,1,3,0.002,0.001,0.2,298.15,5,0.1,2,0.4,0,0,0,0,0,1,1,0"))?
+  let r = y.solve_panel(p)?
+  let scale = r.power.abs().max(1e-15)
+  if (r.power-p.voltage*r.current).abs() > 1e-6*scale || (r.cooling-r.power).abs() > 1e-6*scale {
+    return Err("power balance failed")
+  }
+  let mode = args.get(1).unwrap_or("csv")
+  if mode == "vtk" {
+    let v = y.Scalar { name: "potential_V", data: r.electric.values }
+    let t = y.Scalar { name: "temperature_K", data: r.heat.values }
+    let j = y.Vector { name: "current_density", data: r.electric.flux }
+    println(y.vtk(r.domain,[v,t],[],[y.Scalar { name: "joule", data: r.electric.dissipation }],[j])?)
+  } else {
+    if mode != "csv" { return Err("expected csv or vtk") }
+    let pts = r.domain.vertices()
+    println("x_m,y_m,V,T_K")
+    for i in 0..<pts.len() {
+      println(pts[i].x.to_string()+","+pts[i].y.to_string()+","+r.electric.values[i].to_string()+","+r.heat.values[i].to_string())
+    }
+  }
+  Ok(())
+}
+
+/// Browser adapter. The first three outputs are I, P and cooling, then
+/// potential and absolute temperature by node, followed by |J| by triangle.
+pub fn compute(text: String) -> Result[Array[F64],String] {
+  let r = y.solve_panel(y.read_panel(text)?)?
+  let mut values = [r.current,r.power,r.cooling]
+  for v in r.electric.values { values = values.push(v) }
+  for t in r.heat.values { values = values.push(t) }
+  for j in r.electric.flux { values = values.push(j.norm()) }
+  Ok(values)
+}

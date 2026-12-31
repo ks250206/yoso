@@ -1,1 +1,4 @@
 target/
+/docs/panel.mjs
+/docs/panel.mjs.map
+/docs/shiki-license.txt
