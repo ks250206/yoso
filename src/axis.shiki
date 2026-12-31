@@ -1,0 +1,145 @@
+import fem
+import forms
+import solid
+import boundary
+import std.geometry as g
+
+const TAU: F64 = 6.283185307179586
+
+fn check(m: fem.Mesh) -> Result[Unit,String] {
+  if m.dimension() != 2 { return Err("expected r-z triangles") }
+  for v in m.vertices() { if v.x < 0.0 { return Err("negative radius") } }
+  Ok(())
+}
+
+/// Rotated r-z section: x = radius, y = axial coordinate.
+pub fn axis_system(m: fem.Mesh, k: Array[F64], f: Array[F64]) -> Result[fem.System,String] {
+  check(m)?
+  let cells = m.cells()
+  if k.len() != cells.len() || f.len() != cells.len() { return Err("invalid cell data") }
+  let mut parts: Array[forms.LocalForm] = []
+  for t in 0..<cells.len() {
+    let e = cells[t]
+    if !(k[t] > 0.0) { return Err("invalid conductivity") }
+    let mut a = Array.filled(9,0.0)
+    let mut b = Array.filled(3,0.0)
+    for q in forms.quadrature(m,t)? {
+      let w = TAU*q.point.x*q.weight
+      for i in 0..<3 {
+        b[i] = b[i]+w*f[t]*q.basis[i]
+        for j in 0..<3 {
+          a[3*i+j] = a[3*i+j]+w*k[t]*e.gradients[i].dot(e.gradients[j])
+        }
+      }
+    }
+    parts = parts.push(forms.LocalForm { dofs: e.nodes, matrix: a, load: b })
+  }
+  forms.assemble_forms(m.vertices().len(),parts)
+}
+
+pub fn axis_pressure(m: fem.Mesh, sides: Array[boundary.Facet], pressure: F64) -> Result[Array[F64],String] {
+  check(m)?
+  if sides.len() == 0 || !pressure.is_finite() { return Err("invalid pressure") }
+  let pts = m.vertices()
+  let mut b = Array.filled(2*pts.len(),0.0)
+  for face in sides {
+    boundary.check_face(m,face)?
+    for j in 0..<2 {
+      let i = face.nodes[j]
+      let w = TAU*face.measure*(2.0*pts[i].x+pts[face.nodes[1-j]].x)/6.0
+      b[2*i] = b[2*i]-pressure*w*face.normal.x
+      b[2*i+1] = b[2*i+1]-pressure*w*face.normal.y
+    }
+  }
+  Ok(b)
+}
+
+// Radial, axial, circumferential and engineering shear strains.
+fn basis(e: fem.Element, i: Int, l: Array[F64], radius: F64) -> Array[F64] {
+  let j = i/2
+  let v = e.gradients[j]
+  if i%2 == 0 { [v.x,0.0,l[j]/radius,v.y] } else { [0.0,v.y,0.0,v.x] }
+}
+
+pub fn axis_solid(m: fem.Mesh, materials: Array[solid.Material], force: Array[F64], fixed: Array[fem.Fixed]) -> Result[solid.Solid,String] {
+  check(m)?
+  let pts = m.vertices()
+  let cells = m.cells()
+  if materials.len() != cells.len() || force.len() != 2*pts.len() { return Err("invalid axis data") }
+  let mut bc = fixed
+  let mut axial = false
+  for c in fixed {
+    if c.dof < 0 || c.dof >= force.len() { return Err("invalid constraint") }
+    if c.dof%2 == 1 { axial = true }
+  }
+  if !axial { return Err("unrestrained axial translation") }
+  for i in 0..<pts.len() {
+    if pts[i].x == 0.0 {
+      let mut found = false
+      for c in fixed {
+        if c.dof == 2*i {
+          if c.value != 0.0 { return Err("radial displacement on axis") }
+          found = true
+        }
+      }
+      if !found { bc = bc.push(fem.fix(2*i,0.0)) }
+    }
+  }
+  let mut parts: Array[forms.LocalForm] = []
+  for t in 0..<cells.len() {
+    let mat = materials[t]
+    let nu = mat.poisson
+    if !(mat.young > 0.0 && nu > -1.0 && nu < 0.5) { return Err("invalid elastic material") }
+    let mu = mat.young/(2.0*(1.0+nu))
+    let lambda = 2.0*mu*nu/(1.0-2.0*nu)
+    let e = cells[t]
+    let mut a = Array.filled(36,0.0)
+    let mut b = Array.filled(6,0.0)
+    let mut ids: Array[Int] = []
+    for i in e.nodes { ids = ids.push(2*i).push(2*i+1) }
+    for q in forms.quadrature(m,t)? {
+      let w = TAU*q.point.x*q.weight
+      for i in 0..<6 {
+        let u = basis(e,i,q.basis,q.point.x)
+        let tr = u[0]+u[1]+u[2]
+        b[i] = b[i]+w*tr*(3.0*lambda+2.0*mu)*mat.free_strain
+        for j in i..<6 {
+          let v = basis(e,j,q.basis,q.point.x)
+          let val = lambda*tr*(v[0]+v[1]+v[2])+mu*(2.0*(u[0]*v[0]+u[1]*v[1]+u[2]*v[2])+u[3]*v[3])
+          a[6*i+j] = a[6*i+j]+w*val
+          a[6*j+i] = a[6*i+j]
+        }
+      }
+    }
+    parts = parts.push(forms.LocalForm { dofs: ids, matrix: a, load: b })
+  }
+  let sys = forms.assemble_forms(force.len(),parts)?
+  let mut rhs = sys.load
+  for i in 0..<rhs.len() { rhs[i] = rhs[i]+force[i] }
+  let loaded = fem.System { stiffness: sys.stiffness, load: rhs }
+  let sol = loaded.solve(bc)?
+  let mut disp: Array[g.Vec3] = []
+  let mut stress: Array[solid.Stress] = []
+  for i in 0..<pts.len() { disp = disp.push(g.vec3(sol.values[2*i],sol.values[2*i+1],0.0)) }
+  for t in 0..<cells.len() {
+    let e = cells[t]
+    let mat = materials[t]
+    let mu = mat.young/(2.0*(1.0+mat.poisson))
+    let lambda = 2.0*mu*mat.poisson/(1.0-2.0*mat.poisson)
+    let mut du = Array.filled(9,0.0)
+    let mut r = 0.0
+    for j in 0..<3 {
+      let i = e.nodes[j]
+      let v = e.gradients[j]
+      du[0] = du[0]+v.x*disp[i].x
+      du[1] = du[1]+v.y*disp[i].x
+      du[3] = du[3]+v.x*disp[i].y
+      du[4] = du[4]+v.y*disp[i].y
+      du[8] = du[8]+disp[i].x
+      r += pts[i].x
+    }
+    du[8] = du[8]/r
+    stress = stress.push(solid.recover(false,du,lambda,mu,mat.free_strain)?)
+  }
+  Ok(solid.Solid { displacement: disp, stress: stress, reactions: sol.reactions, iterations: sol.iterations })
+}

@@ -1,0 +1,156 @@
+import std.geometry as g
+import fem
+import forms
+import nonlinear as nl
+import solid
+import joint
+
+/// Compressible isochoric neo-Hookean solid. density0 = 0 disables cap flow.
+pub struct Bulk {
+  pub shear: F64, pub bulk: F64, pub density0: F64, pub cap: F64, pub hardening: F64,
+}
+
+pub fn hyperelastic(young: F64, nu: F64) -> Result[Bulk,String] {
+  if !(young > 0.0 && young.is_finite() && nu > -1.0 && nu < 0.5) { return Err("invalid elastic constants") }
+  Ok(Bulk { shear: young/(2.0*(1.0+nu)), bulk: young/(3.0*(1.0-2.0*nu)), density0: 0.0, cap: 0.0, hardening: 0.0 })
+}
+
+pub struct Volume {
+  pub jacobian: F64, pub compaction: F64, pub density: F64, pub pressure: F64, pub tangent: F64,
+}
+
+/// Plastic logarithmic volume loss. Pressure is Kirchhoff pressure / J.
+pub fn powder_update(mat: Bulk, previous: F64, jacobian: F64) -> Result[Volume,String] {
+  if !(jacobian > 0.0 && jacobian.is_finite() && mat.shear > 0.0 && mat.shear.is_finite() &&
+       mat.bulk > 0.0 && mat.bulk.is_finite() && mat.cap >= 0.0 && mat.cap.is_finite() &&
+       mat.hardening >= 0.0 && mat.hardening.is_finite() && mat.density0 >= 0.0 && mat.density0 < 1.0 &&
+       previous >= 0.0 && previous.is_finite()) { return Err("invalid material or inverted element") }
+  let strain = -jacobian.ln()
+  let mut plastic = previous
+  let mut tangent = mat.bulk
+  if mat.density0 > 0.0 {
+    let max_loss = -mat.density0.ln()
+    if previous > max_loss { return Err("invalid compaction history") }
+    let target = (mat.bulk*strain-mat.cap)/(mat.bulk+mat.hardening)
+    if target > previous {
+      plastic = target.min(max_loss)
+      if target < max_loss { tangent = mat.bulk*mat.hardening/(mat.bulk+mat.hardening) }
+    }
+  } else if previous != 0.0 { return Err("unexpected compaction history") }
+  Ok(Volume { jacobian: jacobian, compaction: plastic, density: mat.density0/jacobian,
+              pressure: mat.bulk*(strain-plastic)/jacobian, tangent: tangent })
+}
+
+pub struct LargeStep {
+  pub mesh: fem.Mesh, pub materials: Array[Bulk], pub forces: Array[F64],
+  pub fixed: Array[fem.Fixed], pub pairs: Array[joint.Pair],
+}
+
+pub struct LargeState { pub u: Array[F64], pub compaction: Array[F64], pub slip: Array[g.Vec3] }
+
+pub fn reference_state(step: LargeStep) -> LargeState {
+  LargeState { u: Array.filled(step.mesh.vertices().len()*step.mesh.dimension(),0.0),
+               compaction: Array.filled(step.mesh.cells().len(),0.0), slip: Array.filled(step.pairs.len(),g.vec3(0.0,0.0,0.0)) }
+}
+
+pub struct Deformed {
+  pub state: LargeState, pub volumes: Array[Volume], pub contacts: Array[joint.Contact],
+  pub equilibrium: nl.Root, pub cauchy: Array[Array[F64]],
+}
+
+// Total Lagrangian P = a F + b F^-T. F and inverse transpose stored by row.
+fn element(e: fem.Element, d: Int, mat: Bulk, old: F64, x: Array[F64]) -> Result[(forms.LocalForm,Volume,Array[F64]),String] {
+  let mut f = [g.vec3(1.0,0.0,0.0),g.vec3(0.0,1.0,0.0),g.vec3(0.0,0.0,1.0)]
+  let mut ids: Array[Int] = []
+  for i in 0..=d {
+    for j in 0..<d {
+      let idx = d*e.nodes[i]+j
+      ids = ids.push(idx)
+      f[j] = f[j].add(e.gradients[i].scale(x[idx]-x[d*e.nodes[0]+j]))
+    }
+  }
+  let jac = f[0].dot(f[1].cross(f[2]))
+  let vol = powder_update(mat,old,jac)?
+  let inv = [f[1].cross(f[2]).scale(1.0/jac),f[2].cross(f[0]).scale(1.0/jac),f[0].cross(f[1]).scale(1.0/jac)]
+  let i1 = f[0].dot(f[0])+f[1].dot(f[1])+f[2].dot(f[2])
+  let a = mat.shear*jac.pow(-2.0/3.0)
+  let b = -vol.pressure*jac-a*i1/3.0
+  let mut stress: Array[F64] = []
+  for i in 0..<3 {
+    for j in 0..<3 { stress = stress.push((a*f[i].dot(f[j])+(if i == j { b } else { 0.0 }))/jac) }
+  }
+  let n = ids.len()
+  let mut k = Array.filled(n*n,0.0)
+  let mut rhs: Array[F64] = []
+  for i in 0..<n {
+    let r = i%d
+    let gi = e.gradients[i/d]
+    let fi = f[r].dot(gi)
+    let hi = inv[r].dot(gi)
+    rhs = rhs.push(-e.measure*(a*fi+b*hi))
+    for j in i..<n {
+      let s = j%d
+      let gj = e.gradients[j/d]
+      let fj = f[s].dot(gj)
+      let hj = inv[s].dot(gj)
+      let iso = if r == s { a*gi.dot(gj) } else { 0.0 }
+      let v = iso - 2.0*a/3.0*(fi*hj+fj*hi) + (vol.tangent+2.0*a*i1/9.0)*hi*hj - b*inv[r].dot(gj)*inv[s].dot(gi)
+      k[n*i+j] = e.measure*v
+      k[n*j+i] = k[n*i+j]
+    }
+  }
+  Ok((forms.LocalForm { dofs: ids, matrix: k, load: rhs },vol,stress))
+}
+
+struct Trial {
+  sys: fem.System, vol: Array[Volume], contacts: Array[joint.Contact], stress: Array[Array[F64]],
+}
+
+fn evaluate(step: LargeStep, old: LargeState, x: Array[F64]) -> Result[Trial,String] {
+  let d = step.mesh.dimension()
+  let cells = step.mesh.cells()
+  let mut parts: Array[forms.LocalForm] = []
+  let mut volumes: Array[Volume] = []
+  let mut contacts: Array[joint.Contact] = []
+  let mut stress: Array[Array[F64]] = []
+  for i in 0..<cells.len() {
+    let (form,vol,s) = element(cells[i],d,step.materials[i],old.compaction[i],x)?
+    parts = parts.push(form)
+    volumes = volumes.push(vol)
+    stress = stress.push(s)
+  }
+  for i in 0..<step.pairs.len() {
+    let (form,c) = joint.contact_form(d,step.pairs[i],x,old.slip[i])?
+    parts = parts.push(form)
+    contacts = contacts.push(c)
+  }
+  let sys = forms.assemble_forms(x.len(),parts)?
+  let mut rhs = sys.load
+  for i in 0..<x.len() { rhs[i] = rhs[i]+step.forces[i] }
+  Ok(Trial { sys: fem.System { stiffness: sys.stiffness, load: rhs }, vol: volumes, contacts: contacts, stress: stress })
+}
+
+fn linearize(step: LargeStep, old: LargeState, x: Array[F64]) -> Result[fem.System,String] {
+  let trial = evaluate(step,old,x)?
+  Ok(trial.sys)
+}
+
+pub fn finite_step(step: LargeStep, old: LargeState, tol: nl.Tolerance) -> Result[Deformed,String] {
+  let m = step.mesh
+  if step.materials.len() != m.cells().len() || old.compaction.len() != step.materials.len() ||
+     step.forces.len() != m.vertices().len()*m.dimension() || old.u.len() != step.forces.len() ||
+     old.slip.len() != step.pairs.len() { return Err("invalid finite strain input") }
+  solid.supports(m,step.fixed)?
+  let eval = fn(x: Array[F64]) { linearize(step,old,x) }
+  let root = nl.newton(old.u,step.fixed,tol,eval)?
+  let end = evaluate(step,old,root.values)?
+  let mut compaction: Array[F64] = []
+  let mut slip: Array[g.Vec3] = []
+  for v in end.vol {
+    if v.density > 1.0+1e-10 { return Err("powder fully dense: model limit exceeded") }
+    compaction = compaction.push(v.compaction)
+  }
+  for c in end.contacts { slip = slip.push(c.slip) }
+  let state = LargeState { u: root.values, compaction: compaction, slip: slip }
+  Ok(Deformed { state: state, volumes: end.vol, contacts: end.contacts, equilibrium: root, cauchy: end.stress })
+}

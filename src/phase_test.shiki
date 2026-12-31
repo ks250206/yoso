@@ -1,0 +1,28 @@
+import fem
+import phase
+import forms
+
+@test fn phase_conservation() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,6,6)?
+  let law = phase.Phase { mobility: 1.0, gradient: 0.002, barrier: 1.0, stabilization: 2.0 }
+  let mut x: Array[F64] = []
+  for pt in m.vertices() { x = x.push(0.2+0.05*(6.283185307179586*pt.x).cos()) }
+  let mass = forms.integral(m,x)?
+  let a = phase.cahn_hilliard(m,law,x,0.001)?
+  let b = phase.cahn_hilliard(m,law,a.values,0.001)?
+  assert (mass-b.mass).abs() < 1e-9 && b.energy < a.energy
+  let u = phase.allen_cahn(m,law,Array.filled(x.len(),0.5),0.1)?
+  assert (u.values[0]-0.53125).abs() < 1e-9
+  let d = phase.fracture_phase(m,Array.filled(72,5.0),1.0,0.1)?
+  for v in d { assert (v-0.5).abs() < 1e-9 }
+  Ok(())
+}
+
+@test fn mixed_sparse_constant_state() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,12,10)?
+  let law = phase.Phase { mobility: 1.0, gradient: 0.002, barrier: 1.0, stabilization: 2.0 }
+  let a = phase.cahn_hilliard(m,law,Array.filled(143,0.25),0.001)?
+  assert (a.mass-0.25).abs() < 1e-8
+  assert phase.allen_cahn(m,law,a.values,-0.001).is_err()
+  Ok(())
+}

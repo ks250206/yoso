@@ -18,6 +18,11 @@ pub struct ChemoMechanical {
 // Always start from the accepted t_n state, even on the last outer sweep.
 fn sweep(problem: Swelling, old: mech.MechanicalState, c0: Array[F64], trial: Array[F64],
          tol: nl.Tolerance) -> Result[(mech.Mechanics,Array[F64]),String] {
+  loaded_sweep(problem,old,c0,trial,tol,Array.filled(c0.len(),0.0))
+}
+
+pub fn loaded_sweep(problem: Swelling, old: mech.MechanicalState, c0: Array[F64], trial: Array[F64],
+                    tol: nl.Tolerance, rates: Array[F64]) -> Result[(mech.Mechanics,Array[F64]),String] {
   let step = problem.load
   let m = step.domain
   let cells = m.cells()
@@ -41,7 +46,7 @@ fn sweep(problem: Swelling, old: mech.MechanicalState, c0: Array[F64], trial: Ar
     let energy = problem.charge*96485.33212*problem.potential[i]-problem.omega*stress[i]
     psi = psi.push(energy/(8.314462618*problem.temperature))
   }
-  let updated = transport.drift_step(m,problem.diffusivity,c0,psi,step.dt)?
+  let updated = transport.drift_loaded(m,problem.diffusivity,c0,psi,step.dt,rates)?
   Ok((body,updated))
 }
 

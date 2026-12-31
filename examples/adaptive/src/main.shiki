@@ -1,0 +1,30 @@
+import yoso as y
+
+// Poisson equation on a unit square, homogeneous Dirichlet boundary.
+async fn main() -> Result[Unit,String] effects { Async, Console } {
+  let args = await Cli.args()?
+  let detail = args.get(0).unwrap_or("") == "field"
+  let mut m = y.rectangle(1.0,1.0,4,4)?
+  if detail { println("step,x1,y1,x2,y2,x3,y3,indicator") } else { println("step,nodes,cells,indicator,center") }
+  for step in 0..=4 {
+    let count = m.cells().len()
+    let bc = y.prescribe(y.exterior(m)?,1,0,0.0)?
+    let u = y.conduction(m,Array.filled(count,1.0),Array.filled(count,1.0),bc)?
+    let error = y.estimate_error(m,u.values)?
+    let mut sum = 0.0
+    for v in error { sum += v*v }
+    if detail {
+      let pts = m.vertices()
+      let cells = m.cells()
+      for i in 0..<count {
+        let mut line = step.to_string()
+        for id in cells[i].nodes { line += ","+pts[id].x.to_string()+","+pts[id].y.to_string() }
+        println(line+","+error[i].to_string())
+      }
+    } else {
+      println(step.to_string()+","+m.vertices().len().to_string()+","+count.to_string()+","+sum.sqrt().to_string()+","+u.values[12].to_string())
+    }
+    if step < 4 { m = y.refine(m,u.values,error,0.55)?.mesh }
+  }
+  Ok(())
+}

@@ -18,7 +18,7 @@ pub struct Electrothermal {
   pub electric: el.Electric, pub heat: fem.Field, pub feedback: nl.Coupled,
 }
 
-fn sweep(problem: CellProblem, t: Array[F64], initial: Array[F64], tol: nl.Tolerance) -> Result[(el.Electric,fem.Field),String] {
+pub fn sweep(problem: CellProblem, t: Array[F64], initial: Array[F64], tol: nl.Tolerance) -> Result[(el.Electric,fem.Field),String] {
   let m = problem.domain
   let cells = m.cells()
   let mut sigma: Array[F64] = []

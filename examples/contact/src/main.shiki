@@ -1,0 +1,36 @@
+import yoso as y
+import std.geometry as g
+
+// Two independent blocks with matching interface nodes. The blocks have
+// separate displacement and voltage DOFs even at coincident coordinates.
+fn main() -> Result[Unit,String] effects { Console } {
+  let base = y.rectangle(1.0,1.0,1,1)?
+  let mut points = base.vertices()
+  for v in base.vertices() { points = points.push(v.add(g.vec3(0.0,1.0,0.0))) }
+  let m = y.mesh(points,[[0,1,3],[0,3,2],[4,5,7],[4,7,6]])?
+  let mut pairs: Array[y.Pair] = []
+  for i in 0..<2 {
+    pairs = pairs.push(y.Pair { a: 2+i, b: 4+i, normal: g.vec3(0.0,1.0,0.0), gap: 0.0,
+                                area: 0.5, kn: 1e10, kt: 1e9, friction: 0.2 })
+  }
+  let materials = Array.filled(4,y.hyperelastic(1e8,0.2)?)
+  let base_system = y.assemble(m,Array.filled(4,1.0),Array.filled(4,0.0))?
+  let bc = [y.fix(0,1.0),y.fix(1,1.0),y.fix(6,0.0),y.fix(7,0.0)]
+  let mut state = y.LargeState { u: Array.filled(16,0.0), compaction: Array.filled(4,0.0), slip: Array.filled(2,g.vec3(0.0,0.0,0.0)) }
+  println("travel_m,pressure_Pa,shear_Pa,slip_m,current_A_m")
+  for dx in [0.0,0.001,0.004,0.008,0.012] {
+    let fixed = [y.fix(0,0.0),y.fix(1,0.0),y.fix(2,0.0),y.fix(3,0.0),
+                 y.fix(12,dx),y.fix(13,-0.01),y.fix(14,dx),y.fix(15,-0.01)]
+    let step = y.LargeStep { mesh: m, materials: materials, forces: Array.filled(16,0.0), fixed: fixed, pairs: pairs }
+    let out = y.finite_step(step,state,y.tolerance())?
+    state = out.state
+    let sys = y.contact_resistance(base_system,pairs,out.contacts,1.0,5e5,1.0)?
+    let volts = sys.solve(bc)?
+    let current = volts.reactions[0]+volts.reactions[1]
+    let a = out.contacts[0]
+    assert current > 0.0 && (current+volts.reactions[6]+volts.reactions[7]).abs() < 1e-9
+    assert a.shear.norm() <= 0.2*a.pressure+1e-6
+    println(dx.to_string()+","+a.pressure.to_string()+","+a.shear.x.to_string()+","+a.slip.x.to_string()+","+current.to_string())
+  }
+  Ok(())
+}

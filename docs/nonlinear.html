@@ -7,7 +7,8 @@
 <script src="press.js" defer></script>
 <header><nav><a class="brand" href="./">△ yoso</a><a href="#press">圧縮</a><a href="#bv">電極</a><a href="#ion">輸送</a><a href="#solver">解法</a></nav></header>
 <main>
-<p class="tag">YOSO 0.3.0　 /　 SHIKI v0.14.3</p>
+<p><a href="advanced.html">高次要素・有限変形・二物体接触・四場連成・EIS のガイド →</a></p>
+<p class="tag">YOSO 0.4.0　 /　 SHIKI v0.14.3</p>
 <h1>非線形解析と双方向連成</h1>
 <p>加圧中の応力緩和、界面反応による発熱、イオンの移動に伴う膨張を、3 つの独立した例で検証します。物性値は計算用に仮定しています。特定の Li 試料や電解質の測定結果ではありません。</p>
 <pre>git clone https://github.com/ks250206/yoso
@@ -61,7 +62,7 @@ shiki --frontend stage0 run -- 1 1e14 &gt; result.csv</pre>
 <pre>q + 3G (Δp + Δc) = q_trial
 Δc = Δt · rate · (q / reference)^exponent
 q ≤ yield_stress + hardening · (p_old + Δp)</pre>
-<p>q はミーゼス応力、G はせん断弾性率、Δp と Δc は相当塑性・クリープひずみ増分です。降伏面の内側は Δp = 0、塑性流動時には等号が成立します。両機構を同じ偏差応力方向で陰的に更新し、整合接線を全体の Newton 反復に使います。一定圧力下での粉体の体積塑性や二つの変形体間の摩擦接触は扱いません。</p>
+<p>q はミーゼス応力、G はせん断弾性率、Δp と Δc は相当塑性・クリープひずみ増分です。降伏面の内側は Δp = 0、塑性流動時には等号が成立します。両機構を同じ偏差応力方向で陰的に更新し、整合接線を全体の Newton 反復に使います。この微小ひずみモデルでは体積塑性や二物体の摩擦接触を扱いません。これらは <a href="advanced.html#solid">有限変形モデル</a> で扱えます。</p>
 <h2 id="bv">02　電極反応と温度を同時に解く</h2>
 <p><a href="https://github.com/ks250206/yoso/blob/main/examples/polarization/src/main.shiki">polarization</a> では 1 mm 離れた電極間の定常電位を解きます。正の電流密度は電極から電解質に入る向きです。電極ごとに金属電位、平衡電位、交換電流密度、移動係数 α と電子数 n を指定します。</p>
 <pre>η = V_metal − φ − E_eq

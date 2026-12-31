@@ -26,7 +26,10 @@ jobs:
         run: |
           shiki --version
           shiki --frontend stage0 test --timeout-ms 180000
-          for model in aquifer beam cooling membrane pellet polarization press swelling; do
+          for model in aquifer beam cooling membrane pellet polarization press swelling adaptive cylinder device contact eis large phasefield powder; do
             (cd "examples/$model" && shiki --frontend stage0 run > "$RUNNER_TEMP/$model.out")
             test -s "$RUNNER_TEMP/$model.out"
           done
+          (cd examples/large && shiki --frontend stage0 run -- 320 grid)
+          (cd examples/large && shiki --frontend stage0 run -- 1000000)
+          (cd examples/device && shiki --frontend stage0 run -- 1e-10)

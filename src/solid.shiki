@@ -19,7 +19,7 @@ pub struct Solid {
   pub iterations: Int,
 }
 
-fn recover(thin: Bool, du: Array[F64], lambda: F64, mu: F64, expansion: F64) -> Result[Stress, String] {
+pub fn recover(thin: Bool, du: Array[F64], lambda: F64, mu: F64, expansion: F64) -> Result[Stress, String] {
   let p = lambda * (du[0] + du[4] + du[8] - (if thin { 2.0 } else { 3.0 }) * expansion)
   let xx = p + 2.0 * mu * (du[0] - expansion)
   let yy = p + 2.0 * mu * (du[4] - expansion)

@@ -1,0 +1,64 @@
+import finite as fl
+import joint
+import fem
+import forms
+import nonlinear as nl
+import std.geometry as g
+
+@test fn rigid_rotation_and_inversion() -> Result[Unit,String] {
+  let m = fem.cuboid(1.0,1.0,1.0,1,1,1)?
+  let mut fixed: Array[fem.Fixed] = []
+  let pts = m.vertices()
+  for i in 0..<pts.len() {
+    let p = pts[i]
+    fixed = fixed.push(fem.fix(3*i,-p.y-p.x)).push(fem.fix(3*i+1,p.x-p.y)).push(fem.fix(3*i+2,0.0))
+  }
+  let step = fl.LargeStep { mesh: m, materials: Array.filled(6,fl.hyperelastic(1e6,0.25)?),
+                            forces: Array.filled(24,0.0), fixed: fixed, pairs: [] }
+  let out = fl.finite_step(step,fl.reference_state(step),nl.tolerance())?
+  for s in out.cauchy { for value in s { assert value.abs() < 1e-8 } }
+  assert fl.powder_update(step.materials[0],0.0,-1.0).is_err()
+  Ok(())
+}
+
+@test fn confined_compression() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  let mat = fl.Bulk { shear: 100.0, bulk: 1000.0, cap: 20.0, hardening: 200.0, density0: 0.6 }
+  let mut fixed = [fem.fix(1,0.0),fem.fix(3,0.0)]
+  for i in 0..<4 { fixed = fixed.push(fem.fix(2*i,0.0)) }
+  let step = fl.LargeStep { mesh: m, materials: [mat,mat], fixed: fixed,
+                            forces: [0.0,0.0,0.0,0.0,0.0,-40.0,0.0,-40.0], pairs: [] }
+  let a = fl.finite_step(step,fl.reference_state(step),nl.tolerance())?
+  let v = a.volumes[0]
+  assert a.equilibrium.iterations > 0 && v.density > 0.6 && v.compaction > 0.0
+  assert (v.jacobian*v.pressure-20.0-200.0*v.compaction).abs() < 1e-7
+  assert (a.cauchy[0][4]+80.0).abs() < 1e-6
+  let off = fl.LargeStep { mesh: m, materials: [mat,mat], fixed: fixed, forces: Array.filled(8,0.0), pairs: [] }
+  let b = fl.finite_step(off,a.state,nl.tolerance())?
+  assert b.volumes[0].density < v.density && b.volumes[0].density > 0.6
+  assert b.state.compaction[0] == a.state.compaction[0]
+  Ok(())
+}
+
+@test fn friction_and_resistance() -> Result[Unit,String] {
+  let pair = joint.Pair { a: 1, b: 2, normal: g.vec3(1.0,0.0,0.0), area: 2.0, gap: 0.0, kn: 1000.0, kt: 500.0, friction: 0.3 }
+  let zero = g.vec3(0.0,0.0,0.0)
+  let stick = joint.coulomb(pair,g.vec3(0.01,0.002,0.0),zero)?
+  assert !stick.sliding && (stick.shear.y-1.0).abs() < 1e-10
+  let slide = joint.coulomb(pair,g.vec3(0.01,0.02,0.0),stick.slip)?
+  assert slide.sliding && (slide.shear.y-3.0).abs() < 1e-10
+  let open = joint.coulomb(pair,g.vec3(-0.01,0.02,0.0),slide.slip)?
+  assert open.pressure == 0.0 && open.shear.norm() == 0.0
+  let row = [1.0,-1.0,-1.0,1.0]
+  let a = forms.LocalForm { dofs: [0,1], matrix: row, load: [0.0,0.0] }
+  let b = forms.LocalForm { dofs: [2,3], matrix: row, load: [0.0,0.0] }
+  let base = forms.assemble_forms(4,[a,b])?
+  let bc = [fem.fix(0,1.0),fem.fix(3,0.0)]
+  let sys = joint.contact_resistance(base,[pair],[slide],4.0,10.0,1.0)?
+  let u = sys.solve(bc)?
+  assert (u.reactions[0]-0.25).abs() < 1e-10
+  let off = joint.contact_resistance(base,[pair],[open],4.0,10.0,1.0)?
+  let v = off.solve(bc)?
+  assert v.reactions[0].abs() < 1e-10
+  Ok(())
+}

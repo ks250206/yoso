@@ -1,0 +1,93 @@
+import highorder
+import fem
+import adapt
+import forms
+import axis
+import solid
+import boundary as b
+import iterative
+
+@test fn refine_without_cracks() -> Result[Unit,String] {
+  for m in [fem.rectangle(1.0,1.0,2,2)?,fem.cuboid(1.0,1.0,1.0,2,1,1)?] {
+    let mut u: Array[F64] = []
+    for p in m.vertices() { u = u.push(p.x*p.x) }
+    let refined = adapt.adapt_mesh(m,u,0.5)?
+    assert refined.parent.len() > m.cells().len()
+    assert (forms.integral(m,u)?-forms.integral(refined.mesh,refined.values)?).abs() < 1e-10
+    let mut area = 0.0
+    for f in b.exterior(refined.mesh)? { area += f.measure }
+    assert (area-2.0*m.dimension().to_f64()).abs() < 1e-10
+  }
+  Ok(())
+}
+
+@test fn quadratic_patch() -> Result[Unit,String] {
+  for m in [fem.rectangle(1.0,1.0,2,2)?,fem.cuboid(1.0,1.0,1.0,1,1,1)?] {
+    let n = m.cells().len()
+    let p = adapt.p2(m,Array.filled(n,1.0),Array.filled(n,2.0))?
+    let mut fixed: Array[fem.Fixed] = []
+    for i in 0..<p.points.len() {
+      let x = p.points[i].x
+      if x == 0.0 || x == 1.0 { fixed = fixed.push(fem.fix(i,0.0)) }
+    }
+    let u = p.system.solve(fixed)?
+    for i in 0..<p.points.len() {
+      let x = p.points[i].x
+      assert (u.values[i]-x*(1.0-x)).abs() < 1e-10
+    }
+  }
+  Ok(())
+}
+
+@test fn compressed_cylinder() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,2.0,3,3)?
+  let edges = b.exterior(m)?
+  let top = b.on_plane(m,edges,1,2.0,0.0)?
+  let bottom = b.on_plane(m,edges,1,0.0,0.0)?
+  let force = axis.axis_pressure(m,top,10.0)?
+  let mat = solid.Material { young: 1000.0, poisson: 0.25, free_strain: 0.0 }
+  let s = axis.axis_solid(m,Array.filled(18,mat),force,b.prescribe(bottom,2,1,0.0)?)?
+  assert (s.displacement[15].y+0.02).abs() < 1e-9
+  for v in s.stress { assert v.zz.abs() < 1e-8 && (v.yy+10.0).abs() < 1e-8 }
+  let sys = axis.axis_system(m,Array.filled(18,2.0),Array.filled(18,0.0))?
+  let mut bc = b.prescribe(bottom,1,0,0.0)?
+  for c in b.prescribe(top,1,0,1.0)? { bc = bc.push(c) }
+  let out = iterative.sparse_solve(sys,bc,1e-10,100,true)?
+  let mut current = 0.0
+  for c in b.prescribe(top,1,0,1.0)? { current += out.solution.reactions[c.dof] }
+  assert (current-3.141592653589793).abs() < 1e-8
+  Ok(())
+}
+
+@test fn cubic_harmonic_patch() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  for order in [3,4] {
+    let p = highorder.lagrange(m,order,[1.0,1.0],[0.0,0.0])?
+    assert p.points.len() == (order+1)*(order+1)
+    let mut bc: Array[fem.Fixed] = []
+    for i in 0..<p.points.len() {
+      let v = p.points[i]
+      if v.x < 1e-12 || v.y < 1e-12 || v.x > 1.0-1e-12 || v.y > 1.0-1e-12 {
+        bc = bc.push(fem.fix(i,v.x*v.x*v.x-3.0*v.x*v.y*v.y))
+      }
+    }
+    let u = p.system.solve(bc)?
+    for i in 0..<p.points.len() {
+      let v = p.points[i]
+      assert (u.values[i]-v.x*v.x*v.x+3.0*v.x*v.y*v.y).abs() < 1e-9
+    }
+  }
+  Ok(())
+}
+
+@test fn chain_and_invalid_inputs() -> Result[Unit,String] {
+  let u = iterative.chain_solve([2.0,2.0,2.0],[-1.0,-1.0],[0.0,0.0,1.0])?
+  assert (u[1]-0.5).abs() < 1e-12
+  assert iterative.chain_solve([1.0,1.0],[2.0],[0.0,0.0]).is_err()
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  assert adapt.adapt_mesh(m,[1.0,2.0,1.0,2.0],0.0).is_err()
+  assert highorder.lagrange(m,5,[1.0,1.0],[0.0,0.0]).is_err()
+  let exact = adapt.estimate_error(m,[1.0,2.0,1.0,2.0])?
+  assert exact[0] == 0.0 && exact[1] == 0.0
+  Ok(())
+}

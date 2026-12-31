@@ -22,7 +22,13 @@ pub fn mean_stress(m: fem.Mesh, stress: Array[solid.Stress]) -> Result[Array[F64
 /// Backward Euler for J = -D (grad c + c grad psi), blocking boundaries.
 /// psi = (z F V - Omega sigma_mean)/(R T). Solve for w = c exp(psi).
 pub fn drift_step(m: fem.Mesh, diffusivity: Array[F64], concentration: Array[F64], psi: Array[F64], dt: F64) -> Result[Array[F64], String] {
+  drift_loaded(m,diffusivity,concentration,psi,dt,Array.filled(concentration.len(),0.0))
+}
+
+/// Nodal rates are integrated sources in mol/s (per unit depth in 2D).
+pub fn drift_loaded(m: fem.Mesh, diffusivity: Array[F64], concentration: Array[F64], psi: Array[F64], dt: F64, rates: Array[F64]) -> Result[Array[F64], String] {
   let n = m.vertices().len()
+  if rates.len() != n { return Err("invalid nodal source count") }
   let cells = m.cells()
   if n != concentration.len() || n != psi.len() || diffusivity.len() != cells.len() || !dt.is_finite() || dt <= 0.0 {
     return Err("invalid transport input")
@@ -50,7 +56,7 @@ pub fn drift_step(m: fem.Mesh, diffusivity: Array[F64], concentration: Array[F64
   let mut data = a.values
   let mut b = Array.filled(n, 0.0)
   for i in 0..<n {
-    b[i] = mass[i] * concentration[i]
+    b[i] = mass[i] * concentration[i]+dt*rates[i]
     for p in a.offsets[i]..<a.offsets[i+1] {
       if a.columns[p] == i { data[p] = data[p] + mass[i] * factor[i] }
     }

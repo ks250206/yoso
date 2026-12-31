@@ -1,0 +1,123 @@
+import std.sparse as sp
+import fem
+import iterative
+import boundary
+import electrode
+
+pub struct Phasor { pub re: Array[F64], pub im: Array[F64] }
+
+/// (A+iB)u=f, represented as [A,-B;B,A]. Prescribe real and imaginary
+/// components using indices i and i+n respectively. Convention exp(+i wt).
+pub fn harmonic(a: sp.CSR, b: sp.CSR, rhs: Phasor, fixed: Array[fem.Fixed]) -> Result[Phasor,String] {
+  let n = a.rows
+  if n < 1 || a.cols != n || b.rows != n || b.cols != n || rhs.re.len() != n || rhs.im.len() != n {
+    return Err("invalid phasor dimensions")
+  }
+  let mut rows: Array[Int] = []
+  let mut cols: Array[Int] = []
+  let mut data: Array[F64] = []
+  let mut load = rhs.re
+  for i in 0..<n {
+    load = load.push(rhs.im[i])
+    for p in a.offsets[i]..<a.offsets[i+1] {
+      rows = rows.push(i).push(i+n)
+      cols = cols.push(a.columns[p]).push(a.columns[p]+n)
+      data = data.push(a.values[p]).push(a.values[p])
+    }
+    for p in b.offsets[i]..<b.offsets[i+1] {
+      rows = rows.push(i).push(i+n)
+      cols = cols.push(b.columns[p]+n).push(b.columns[p])
+      data = data.push(-b.values[p]).push(b.values[p])
+    }
+  }
+  let sys = fem.System { stiffness: sp.coo(2*n,2*n,rows,cols,data)?, load: load }
+  let u = iterative.general_solve(sys,fixed)?
+  Ok(Phasor { re: u.slice(0,n).ok_or("real part")?, im: u.slice(n,2*n).ok_or("imaginary part")? })
+}
+
+pub struct Dielectric { pub sigma: F64, pub permittivity: F64 }
+pub struct Port { pub faces: Array[boundary.Facet], pub conductance: F64, pub capacitance: F64 }
+pub struct FrequencyResponse { pub frequency_hz: Array[F64], pub real: Array[F64], pub imag: Array[F64] }
+pub struct ACField { pub voltage: Phasor, pub current_re: F64, pub current_im: F64 }
+
+/// Differential conductance at the prescribed operating overpotential, S/m².
+pub fn linearized_port(faces: Array[boundary.Facet], law: electrode.Kinetics, eta: F64, temp: F64, cdl: F64) -> Result[Port,String] {
+  let rate = electrode.butler_volmer(law,eta,temp)?
+  if !(cdl >= 0.0 && cdl.is_finite()) { return Err("invalid double layer capacitance") }
+  Ok(Port { faces: faces, conductance: rate.slope, capacitance: cdl })
+}
+
+/// Unit phasor applied to the positive metal, negative metal grounded.
+/// Electrode admittance g + i*w*Cdl per area, vertex quadrature.
+pub fn ac_field(m: fem.Mesh, media: Array[Dielectric], positive: Port, negative: Port, hz: F64, depth: F64) -> Result[ACField,String] {
+  let cells = m.cells()
+  let n = m.vertices().len()
+  if media.len() != cells.len() || !(hz > 0.0 && hz.is_finite() && depth > 0.0 && depth.is_finite()) ||
+     (m.dimension() == 3 && depth != 1.0) { return Err("expected positive Hz, 2D depth in m or 1 for 3D") }
+  let w = 6.283185307179586*hz
+  let mut rows: Array[Int] = []
+  let mut cols: Array[Int] = []
+  let mut re: Array[F64] = []
+  let mut im: Array[F64] = []
+  for t in 0..<cells.len() {
+    let e = cells[t]
+    let mat = media[t]
+    if !(mat.sigma >= 0.0 && mat.permittivity >= 0.0 && mat.sigma+mat.permittivity > 0.0) {
+      return Err("invalid dielectric")
+    }
+    for i in 0..<e.nodes.len() {
+      for j in 0..<e.nodes.len() {
+        let v = e.measure*e.gradients[i].dot(e.gradients[j])
+        rows = rows.push(e.nodes[i])
+        cols = cols.push(e.nodes[j])
+        re = re.push(mat.sigma*v)
+        im = im.push(w*mat.permittivity*v)
+      }
+    }
+  }
+  let mut br = Array.filled(n,0.0)
+  let mut bi = Array.filled(n,0.0)
+  let mut driven = true
+  for port in [positive,negative] {
+    if port.faces.len() == 0 || !(port.conductance >= 0.0 && port.capacitance >= 0.0 && port.conductance+port.capacitance > 0.0) {
+      return Err("invalid port")
+    }
+    for f in port.faces {
+      boundary.check_face(m,f)?
+      let s = f.measure/f.nodes.len().to_f64()
+      for i in f.nodes {
+        rows = rows.push(i)
+        cols = cols.push(i)
+        re = re.push(s*port.conductance)
+        im = im.push(s*w*port.capacitance)
+        if driven {
+          br[i] = br[i]+s*port.conductance
+          bi[i] = bi[i]+s*w*port.capacitance
+        }
+      }
+    }
+    driven = false
+  }
+  let u = harmonic(sp.coo(n,n,rows,cols,re)?,sp.coo(n,n,rows,cols,im)?,Phasor { re: br, im: bi },[])?
+  let mut ir = 0.0
+  let mut ii = 0.0
+  for i in 0..<n {
+    ir += br[i]*(1.0-u.re[i])+bi[i]*u.im[i]
+    ii += bi[i]*(1.0-u.re[i])-br[i]*u.im[i]
+  }
+  Ok(ACField { voltage: u, current_re: depth*ir, current_im: depth*ii })
+}
+
+pub fn impedance(m: fem.Mesh, media: Array[Dielectric], positive: Port, negative: Port, hz: Array[F64], depth: F64) -> Result[FrequencyResponse,String] {
+  if hz.len() == 0 { return Err("empty frequency grid") }
+  let mut re: Array[F64] = []
+  let mut im: Array[F64] = []
+  for f in hz {
+    let ac = ac_field(m,media,positive,negative,f,depth)?
+    let norm = ac.current_re*ac.current_re+ac.current_im*ac.current_im
+    if !(norm > 0.0 && norm.is_finite()) { return Err("zero or invalid terminal current") }
+    re = re.push(ac.current_re/norm)
+    im = im.push(-ac.current_im/norm)
+  }
+  Ok(FrequencyResponse { frequency_hz: hz, real: re, imag: im })
+}

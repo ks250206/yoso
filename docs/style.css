@@ -39,3 +39,10 @@ figure{margin:1em 0;padding:1em;border:1px solid var(--rule);border-radius:12px;
 figure svg{width:100%;display:block}
 figcaption{font-size:14px}
 @media(max-width:420px){nav{font-size:12px}.brand{font-size:18px}.start{gap:6px}.start a{font-size:13px;padding:.4rem}}
+.sim-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
+.sim-grid figure{margin:0}
+.sim-grid canvas{aspect-ratio:1}
+.sim-grid input{width:100%;accent-color:var(--teal)}
+.sim-grid output{display:block;min-height:3.7em;font:14px/1.7 system-ui}
+.sim-grid .legend{background:linear-gradient(90deg,#202f5f,#1e9393,#f3e27b,#c64014);margin-top:12px}
+.nyquist{display:block;width:min(100%,480px);height:auto;margin:0 auto}

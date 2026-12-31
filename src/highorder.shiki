@@ -1,0 +1,102 @@
+import fem
+import forms
+import adapt
+import std.geometry as g
+import boundary
+
+pub struct Lagrange {
+  pub order: Int, pub points: Array[g.Vec3], pub connectivity: Array[Array[Int]], pub system: fem.System,
+}
+
+// Product Gauss-Legendre rule on a collapsed square. Exact for total degree 8.
+fn rule() -> Array[Array[F64]] {
+  let nodes = [0.046910077030668,0.230765344947158,0.5,0.769234655052842,0.953089922969332]
+  let weights = [0.118463442528095,0.239314335249683,0.284444444444444,0.239314335249683,0.118463442528095]
+  let mut out: Array[Array[F64]] = []
+  for i in 0..<5 {
+    for j in 0..<5 {
+      let x = nodes[i]
+      let y = (1.0-x)*nodes[j]
+      out = out.push([1.0-x-y,x,y,2.0*weights[i]*weights[j]*(1.0-x)])
+    }
+  }
+  out
+}
+
+// Value and derivative of the falling-factorial basis factor at lambda.
+fn factor(p: F64, count: Int, lambda: F64) -> (F64,F64) {
+  let mut f = 1.0
+  let mut df = 0.0
+  for i in 0..<count {
+    let v = p*lambda-i.to_f64()
+    df = (df*v+f*p)/(i+1).to_f64()
+    f = f*v/(i+1).to_f64()
+  }
+  (f,df)
+}
+
+/// Scalar Poisson on affine triangles (P2-P4) or tetrahedra (P2).
+pub fn lagrange(m: fem.Mesh, order: Int, k: Array[F64], source: Array[F64]) -> Result[Lagrange,String] {
+  if order == 2 {
+    let result = adapt.p2(m,k,source)?
+    return Ok(Lagrange { order: 2, points: result.points, connectivity: result.connectivity, system: result.system })
+  }
+  let cells = m.cells()
+  if m.dimension() != 2 || order < 3 || order > 4 || k.len() != cells.len() || source.len() != cells.len() {
+    return Err("expected P3/P4 triangle data")
+  }
+  let p = order.to_f64()
+  let mut alpha: Array[Array[Int]] = []
+  for i in 0..=order {
+    for j in 0..=(order-i) { alpha = alpha.push([i,j,order-i-j]) }
+  }
+  let n = alpha.len()
+  let mut shared: Map[String,Int] = Map.new()
+  let mut points = m.vertices()
+  let mut parts: Array[forms.LocalForm] = []
+  let mut connectivity: Array[Array[Int]] = []
+  let quadrature = rule()
+  for t in 0..<cells.len() {
+    if !(k[t] > 0.0 && k[t].is_finite() && source[t].is_finite()) { return Err("invalid material") }
+    let e = cells[t]
+    let mut ids: Array[Int] = []
+    for index in alpha {
+      let mut tokens: Array[Int] = []
+      let mut x = g.vec3(0.0,0.0,0.0)
+      for j in 0..<3 {
+        for _ in 0..<index[j] { tokens = tokens.push(e.nodes[j]) }
+        x = x.add(points[e.nodes[j]].scale(index[j].to_f64()/p))
+      }
+      let key = boundary.face_key(tokens)
+      if !shared.get(key).is_some() {
+        if tokens[0] == tokens[order-1] {
+          shared = shared.insert(key,tokens[0])
+        } else {
+          shared = shared.insert(key,points.len())
+          points = points.push(x)
+        }
+      }
+      ids = ids.push(shared.get(key).ok_or("missing interpolation node")?)
+    }
+    connectivity = connectivity.push(ids)
+    let mut a = Array.filled(n*n,0.0)
+    let mut load = Array.filled(n,0.0)
+    for q in quadrature {
+      let w = q[3]*e.measure
+      let mut gradients: Array[g.Vec3] = []
+      for i in 0..<n {
+        let (u,du) = factor(p,alpha[i][0],q[0])
+        let (v,dv) = factor(p,alpha[i][1],q[1])
+        let (z,dz) = factor(p,alpha[i][2],q[2])
+        let grad = e.gradients[0].scale(du*v*z).add(e.gradients[1].scale(u*dv*z)).add(e.gradients[2].scale(u*v*dz))
+        gradients = gradients.push(grad)
+        load[i] = load[i]+w*source[t]*u*v*z
+      }
+      for i in 0..<n {
+        for j in 0..<n { a[n*i+j] = a[n*i+j]+w*k[t]*gradients[i].dot(gradients[j]) }
+      }
+    }
+    parts = parts.push(forms.LocalForm { dofs: ids, matrix: a, load: load })
+  }
+  Ok(Lagrange { order: order, points: points, connectivity: connectivity, system: forms.assemble_forms(points.len(),parts)? })
+}

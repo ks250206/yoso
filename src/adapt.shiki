@@ -1,0 +1,176 @@
+import fem
+import forms
+import boundary
+import std.geometry as g
+
+pub struct Refinement {
+  pub mesh: fem.Mesh, pub parent: Array[Int], pub values: Array[F64],
+}
+
+/// Volume-weighted recovered-gradient indicator. This is not a certified bound.
+pub fn estimate_error(m: fem.Mesh, u: Array[F64]) -> Result[Array[F64],String] {
+  let n = m.vertices().len()
+  if n != u.len() { return Err("expected nodal field") }
+  let mut sum = Array.filled(n,g.vec3(0.0,0.0,0.0))
+  let mut volume = Array.filled(n,0.0)
+  for e in m.cells() {
+    let v = fem.gradient(e,u).scale(e.measure)
+    for i in e.nodes {
+      sum[i] = sum[i].add(v)
+      volume[i] = volume[i]+e.measure
+    }
+  }
+  let mut eta: Array[F64] = []
+  for e in m.cells() {
+    let grad = fem.gradient(e,u)
+    let mut error = 0.0
+    let mut total = g.vec3(0.0,0.0,0.0)
+    for i in e.nodes {
+      let diff = sum[i].scale(1.0/volume[i]).sub(grad)
+      error += diff.dot(diff)
+      total = total.add(diff)
+    }
+    let count = e.nodes.len()
+    let value = (e.measure*(error+total.dot(total))/(count*(count+1)).to_f64()).sqrt()
+    if !value.is_finite() { return Err("invalid error indicator") }
+    eta = eta.push(value)
+  }
+  Ok(eta)
+}
+
+/// Mark by fraction of maximum, then bisect each marked longest edge in
+/// every incident simplex. Shared edges are processed in global ID order.
+pub fn refine(m: fem.Mesh, u: Array[F64], indicators: Array[F64], fraction: F64) -> Result[Refinement,String] {
+  let cells = m.cells()
+  let mut points = m.vertices()
+  let n = points.len()
+  if u.len() != n || indicators.len() != cells.len() || !(fraction > 0.0 && fraction <= 1.0) {
+    return Err("invalid refinement data")
+  }
+  let mut peak = 0.0
+  for v in indicators {
+    if !v.is_finite() || v < 0.0 { return Err("invalid indicator") }
+    peak = peak.max(v)
+  }
+  let mut mid: Map[String,Int] = Map.new()
+  let mut values = u
+  for t in 0..<cells.len() {
+    if indicators[t] == 0.0 || indicators[t] < fraction*peak { continue }
+    let mut best = -1.0
+    let mut a = 0
+    let mut b = 0
+    for i in cells[t].nodes {
+      for j in cells[t].nodes {
+        if i >= j { continue }
+        let length = points[i].sub(points[j]).norm()
+        if length > best {
+          best = length
+          a = i
+          b = j
+        }
+      }
+    }
+    let key = boundary.face_key([a,b])
+    if !mid.get(key).is_some() {
+      mid = mid.insert(key,points.len())
+      points = points.push(points[a].add(points[b]).scale(0.5))
+      values = values.push(0.5*(u[a]+u[b]))
+    }
+  }
+  let mut out: Array[Array[Int]] = []
+  let mut parent: Array[Int] = []
+  for t in 0..<cells.len() {
+    let mut work = [cells[t].nodes]
+    let mut head = 0
+    while head < work.len() {
+      let ids = work[head]
+      head += 1
+      let mut id = points.len()
+      let mut a = 0
+      let mut b = 0
+      for i in 0..<ids.len() {
+        for j in (i+1)..<ids.len() {
+          if ids[i] >= n || ids[j] >= n { continue }
+          let candidate = mid.get(boundary.face_key([ids[i],ids[j]])).unwrap_or(points.len())
+          if candidate < id {
+            id = candidate
+            a = i
+            b = j
+          }
+        }
+      }
+      if id == points.len() {
+        out = out.push(ids)
+        parent = parent.push(t)
+      } else {
+        let mut left = ids
+        let mut right = ids
+        left[a] = id
+        right[b] = id
+        work = work.push(left).push(right)
+      }
+    }
+  }
+  Ok(Refinement { mesh: fem.mesh(points,out)?, parent: parent, values: values })
+}
+
+pub fn adapt_mesh(m: fem.Mesh, values: Array[F64], fraction: F64) -> Result[Refinement,String] {
+  refine(m,values,estimate_error(m,values)?,fraction)
+}
+
+/// Straight-sided six-node triangles or ten-node tetrahedra, scalar Poisson.
+pub struct Quadratic {
+  pub points: Array[g.Vec3], pub connectivity: Array[Array[Int]], pub system: fem.System,
+}
+
+pub fn p2(m: fem.Mesh, k: Array[F64], source: Array[F64]) -> Result[Quadratic,String] {
+  let cells = m.cells()
+  if k.len() != cells.len() || source.len() != cells.len() { return Err("invalid P2 data") }
+  let mut points = m.vertices()
+  let mut edges: Map[String,Int] = Map.new()
+  let mut connectivity: Array[Array[Int]] = []
+  let mut parts: Array[forms.LocalForm] = []
+  for t in 0..<cells.len() {
+    if !(k[t] > 0.0 && k[t].is_finite() && source[t].is_finite()) { return Err("invalid P2 material") }
+    let e = cells[t]
+    let count = e.nodes.len()
+    let mut ids = e.nodes
+    for i in 0..<count {
+      for j in (i+1)..<count {
+        let a = e.nodes[i]
+        let b = e.nodes[j]
+        let key = boundary.face_key([a,b])
+        if !edges.get(key).is_some() {
+          edges = edges.insert(key,points.len())
+          points = points.push(points[a].add(points[b]).scale(0.5))
+        }
+        ids = ids.push(edges.get(key).ok_or("missing midpoint")?)
+      }
+    }
+    connectivity = connectivity.push(ids)
+    let n = ids.len()
+    let mut matrix = Array.filled(n*n,0.0)
+    let mut load = Array.filled(n,0.0)
+    for q in forms.quadrature(m,t)? {
+      let l = q.basis
+      let mut shape: Array[F64] = []
+      let mut grad: Array[g.Vec3] = []
+      for i in 0..<count {
+        shape = shape.push(l[i]*(2.0*l[i]-1.0))
+        grad = grad.push(e.gradients[i].scale(4.0*l[i]-1.0))
+      }
+      for i in 0..<count {
+        for j in (i+1)..<count {
+          shape = shape.push(4.0*l[i]*l[j])
+          grad = grad.push(e.gradients[i].scale(4.0*l[j]).add(e.gradients[j].scale(4.0*l[i])))
+        }
+      }
+      for i in 0..<n {
+        load[i] = load[i]+q.weight*source[t]*shape[i]
+        for j in 0..<n { matrix[n*i+j] = matrix[n*i+j]+q.weight*k[t]*grad[i].dot(grad[j]) }
+      }
+    }
+    parts = parts.push(forms.LocalForm { dofs: ids, matrix: matrix, load: load })
+  }
+  Ok(Quadratic { points: points, connectivity: connectivity, system: forms.assemble_forms(points.len(),parts)? })
+}

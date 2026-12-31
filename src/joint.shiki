@@ -1,0 +1,90 @@
+import std.geometry as g
+import std.sparse as sp
+import fem
+import forms
+
+/// Matching contact nodes with a fixed normal pointing from a towards b.
+/// gap is the initial signed clearance. area is the tributary reference area.
+pub struct Pair {
+  pub a: Int, pub b: Int, pub normal: g.Vec3, pub gap: F64, pub area: F64,
+  pub kn: F64, pub kt: F64, pub friction: F64,
+}
+
+pub struct Contact {
+  pub pressure: F64, pub shear: g.Vec3, pub slip: g.Vec3, pub sliding: Bool,
+}
+
+/// Coulomb return mapping. Slip is the committed tangential reference offset.
+pub fn coulomb(pair: Pair, relative: g.Vec3, old_slip: g.Vec3) -> Result[Contact,String] {
+  let n = pair.normal
+  if !((n.norm()-1.0).abs() < 1e-10 && pair.kn > 0.0 && pair.kn.is_finite() &&
+       pair.kt > 0.0 && pair.kt.is_finite() && pair.friction >= 0.0 && pair.friction.is_finite() &&
+       pair.gap.is_finite() && pair.area > 0.0 && pair.area.is_finite() &&
+       relative.norm().is_finite() && old_slip.norm().is_finite()) { return Err("invalid contact law") }
+  let approach = relative.dot(n)
+  let p = pair.kn*(approach-pair.gap).max(0.0)
+  let tangential = relative.sub(n.scale(approach))
+  let trial = tangential.sub(old_slip.sub(n.scale(n.dot(old_slip)))).scale(pair.kt)
+  let limit = pair.friction*p
+  let mag = trial.norm()
+  if !mag.is_finite() || !limit.is_finite() { return Err("contact overflow") }
+  let slide = mag > limit
+  let shear = if slide { trial.scale(limit/mag) } else { trial }
+  let slip = tangential.sub(shear.scale(1.0/pair.kt))
+  Ok(Contact { pressure: p, shear: shear, slip: slip, sliding: slide && p > 0.0 })
+}
+
+/// Symmetric approximate tangent in slip; exact traction is re-evaluated each iteration.
+pub fn contact_form(d: Int, pair: Pair, x: Array[F64], slip: g.Vec3) -> Result[(forms.LocalForm,Contact),String] {
+  if pair.a < 0 || pair.b < 0 || pair.a >= x.len()/d || pair.b >= x.len()/d ||
+     pair.a == pair.b || (d == 2 && (pair.normal.z != 0.0 || slip.z != 0.0)) { return Err("invalid contact nodes") }
+  let mut delta = Array.filled(3,0.0)
+  let mut ids: Array[Int] = []
+  for i in 0..<d { delta[i] = x[pair.a*d+i]-x[pair.b*d+i] }
+  for node in [pair.a,pair.b] { for j in 0..<d { ids = ids.push(node*d+j) } }
+  let v = g.vec3(delta[0],delta[1],delta[2])
+  let state = coulomb(pair,v,slip)?
+  let force = pair.normal.scale(state.pressure).add(state.shear).scale(pair.area).to_array()
+  let mut matrix: Array[F64] = []
+  let mut load: Array[F64] = []
+  let n = pair.normal.to_array()
+  let kn = if state.pressure > 0.0 { pair.kn } else { 0.0 }
+  let kt = if state.pressure > 0.0 && !state.sliding { pair.kt } else { 0.0 }
+  for i in 0..<(2*d) {
+    load = load.push(if i < d { -force[i%d] } else { force[i%d] })
+    for j in 0..<(2*d) {
+      let val = (kn-kt)*(n[i%d]*n[j%d])+(if i%d == j%d { kt } else { 0.0 })
+      matrix = matrix.push(pair.area*(if i/d == j/d { val } else { -val }))
+    }
+  }
+  Ok((forms.LocalForm { dofs: ids, matrix: matrix, load: load },state))
+}
+
+/// Add pressure-dependent conductances A/R_area * (p/p_ref)^exponent.
+/// Open pairs carry no current. Each disconnected component must be anchored.
+pub fn contact_resistance(base: fem.System, pairs: Array[Pair], states: Array[Contact],
+                          area_resistance: F64, reference: F64, exponent: F64) -> Result[fem.System,String] {
+  if pairs.len() != states.len() || !(area_resistance > 0.0 && area_resistance.is_finite() &&
+     reference > 0.0 && reference.is_finite() && exponent >= 0.0 && exponent.is_finite()) { return Err("invalid contact resistance") }
+  let a = base.stiffness
+  let mut rows: Array[Int] = []
+  let mut cols = a.columns
+  let mut data = a.values
+  for i in 0..<a.rows { for _ in a.offsets[i]..<a.offsets[i+1] { rows = rows.push(i) } }
+  for i in 0..<pairs.len() {
+    let pair = pairs[i]
+    let p = states[i].pressure
+    if !(p >= 0.0 && p.is_finite() && pair.area > 0.0 && pair.area.is_finite()) || pair.a == pair.b ||
+       pair.a < 0 || pair.b < 0 || pair.a >= a.rows || pair.b >= a.rows { return Err("invalid contact data") }
+    if p == 0.0 { continue }
+    let conductance = pair.area/area_resistance*(p/reference).pow(exponent)
+    for j in [pair.a,pair.b] {
+      for l in [pair.a,pair.b] {
+        rows = rows.push(j)
+        cols = cols.push(l)
+        data = data.push(if j == l { conductance } else { -conductance })
+      }
+    }
+  }
+  Ok(fem.System { stiffness: sp.coo(a.rows,a.cols,rows,cols,data)?, load: base.load })
+}

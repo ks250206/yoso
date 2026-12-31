@@ -1,0 +1,22 @@
+import yoso as y
+
+fn main() -> Result[Unit,String] effects { Console } {
+  let m = y.rectangle(0.005,0.001,8,4)?
+  let sides = y.exterior(m)?
+  let bottom = y.on_plane(m,sides,1,0.0,1e-12)?
+  let top = y.on_plane(m,sides,1,0.001,1e-12)?
+  let mat = y.Material { young: 30e9, poisson: 0.25, free_strain: 0.0 }
+  let force = y.axis_pressure(m,top,1e7)?
+  let u = y.axis_solid(m,Array.filled(64,mat),force,y.prescribe(bottom,2,1,0.0)?)?
+  let sys = y.axis_system(m,Array.filled(64,0.1),Array.filled(64,0.0))?
+  let mut fixed = y.prescribe(bottom,1,0,0.0)?
+  let electrode = y.prescribe(top,1,0,0.01)?
+  for c in electrode { fixed = fixed.push(c) }
+  let v = sys.solve(fixed)?
+  let mut current = 0.0
+  for c in electrode { current += v.reactions[c.dof] }
+  assert (current-7.85398163397448e-5).abs() < 1e-12
+  println("current_A,edge_radial_m,edge_axial_m,hoop_Pa")
+  println(current.to_string()+","+u.displacement[44].x.to_string()+","+u.displacement[44].y.to_string()+","+u.stress[0].zz.to_string())
+  Ok(())
+}

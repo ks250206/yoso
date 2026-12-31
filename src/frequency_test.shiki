@@ -1,0 +1,29 @@
+import frequency as ac
+import fem
+import boundary as b
+
+@test fn spectrum_vs_analytic_layer() -> Result[Unit,String] {
+  let m = fem.rectangle(2.0,1.0,4,2)?
+  let faces = b.exterior(m)?
+  let left = ac.Port { faces: b.on_plane(m,faces,0,0.0,0.0)?, conductance: 2.0, capacitance: 0.1 }
+  let right = ac.Port { faces: b.on_plane(m,faces,0,2.0,0.0)?, conductance: 2.0, capacitance: 0.1 }
+  let mat = ac.Dielectric { sigma: 4.0, permittivity: 0.1 }
+  let z = ac.impedance(m,Array.filled(16,mat),left,right,[10.0,1.0,0.1],0.5)?
+  for i in 0..<3 {
+    let w = 0.6283185307179586*z.frequency_hz[i]
+    let re = 16.0/(16.0+w*w)+8.0/(4.0+w*w)
+    let im = -4.0*w/(16.0+w*w)-4.0*w/(4.0+w*w)
+    assert (z.real[i]-re).abs() < 1e-9 && (z.imag[i]-im).abs() < 1e-9
+  }
+  Ok(())
+}
+
+@test fn complex_prescribed_values() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  let a = fem.assemble(m,[1.0,1.0],[0.0,0.0])?.stiffness
+  let zero = Array.filled(4,0.0)
+  let rhs = ac.Phasor { re: zero, im: zero }
+  let u = ac.harmonic(a,a,rhs,[fem.fix(0,2.0),fem.fix(4,-3.0)])?
+  for i in 0..<4 { assert (u.re[i]-2.0).abs() < 1e-9 && (u.im[i]+3.0).abs() < 1e-9 }
+  Ok(())
+}

@@ -111,3 +111,8 @@ pub fn electrode_solve(m: fem.Mesh, conductivity: Array[F64], temp: Array[F64], 
   let field = fem.scalar_field(m,conductivity,sol)?
   Ok(Electric { field: field, currents: s.totals, interface_heat: s.heat, residual: root.residual, backtracks: root.backtracks })
 }
+
+pub fn nodal_injection(electrodes: Array[Electrode], temp: Array[F64], u: Array[F64]) -> Result[Array[F64],String] {
+  let s = surface(electrodes,temp,u)?
+  Ok(s.current)
+}

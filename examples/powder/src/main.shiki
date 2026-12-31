@@ -1,0 +1,27 @@
+import std.geometry as g
+import yoso as y
+
+// Confined compression, force control. Units Pa, m, N per unit depth.
+fn main() -> Result[Unit,String] effects { Console } {
+  let m = y.rectangle(0.002,0.001,4,2)?
+  let mat = y.Bulk { shear: 1e8, bulk: 1e9, cap: 2e7, hardening: 2e8, density0: 0.6 }
+  let edges = y.exterior(m)?
+  let top = y.on_plane(m,edges,1,0.001,1e-12)?
+  let mut fixed = y.prescribe(y.on_plane(m,edges,1,0.0,1e-12)?,2,1,0.0)?
+  for wall in [0.0,0.002] {
+    for bc in y.prescribe(y.on_plane(m,edges,0,wall,1e-12)?,2,0,0.0)? { fixed = fixed.push(bc) }
+  }
+  let materials = Array.filled(m.cells().len(),mat)
+  let mut state = y.LargeState { u: Array.filled(2*m.vertices().len(),0.0), compaction: Array.filled(materials.len(),0.0), slip: [] }
+  println("pressure_MPa,J,relative_density,log_plastic_loss")
+  for pressure in [10.0,20.0,40.0,60.0,80.0,100.0,80.0,60.0,40.0,20.0,0.0] {
+    let force = y.surface_load(m,top,g.vec3(0.0,0.0,0.0),pressure*1e6)?
+    let step = y.LargeStep { mesh: m, materials: materials, forces: force, fixed: fixed, pairs: [] }
+    let result = y.finite_step(step,state,y.tolerance())?
+    state = result.state
+    let v = result.volumes[0]
+    assert (v.density*v.jacobian-0.6).abs() < 1e-10
+    println(pressure.to_string()+","+v.jacobian.to_string()+","+v.density.to_string()+","+v.compaction.to_string())
+  }
+  Ok(())
+}

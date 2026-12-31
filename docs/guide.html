@@ -6,7 +6,8 @@
 <link rel="stylesheet" href="style.css">
 <header><nav><a class="brand" href="./">△ yoso</a><a href="#boundary">境界</a><a href="#pde">拡散</a><a href="#solid">力学</a><a href="#forms">弱形式</a></nav></header>
 <main>
-<p class="tag">YOSO 0.3.0　 /　 SHIKI v0.14.3</p>
+<p><a href="advanced.html">高次要素・有限変形・二物体接触・四場連成・EIS のガイド →</a></p>
+<p class="tag">YOSO 0.4.0　 /　 SHIKI v0.14.3</p>
 <h1>メッシュから計算結果まで</h1>
 <p><a href="nonlinear.html">Newton 法、弾塑性・クリープ・接触、電極反応と双方向連成のガイド →</a></p>
 <p>まず解きたい方程式を選びます。熱や地下水のように節点ごとに未知数が一つなら <code>steady</code> または <code>advance</code>、変位を求めるなら <code>elasticity</code> または <code>plane_stress</code> を使います。独自の方程式は <a href="#forms">要素行列から組み立て</a>られます。</p>
@@ -84,7 +85,7 @@ q · n = h (u − u∞) − input</pre>
 <p><a href="https://github.com/ks250206/yoso/blob/main/examples/membrane/src/main.shiki">膜の例</a>は一辺 1 m、張力 100 N/m、分布荷重 p = 1 + x Pa の膜を解きます。∫pNᵢ を積分し、四辺固定で中央のたわみは約 1.10 mm、反力の合計は −1.5 N です。</p>
 <h3>結果を取り出す</h3>
 <p><code>probe(m,values,point)</code> は節点値を一次補間します。領域外ならエラーです。全要素を順に探すため少数の観測点向きです。<code>integral(m,values)</code> は節点値の領域積分、要素別の定数は各要素の measure を掛けて加算します。<a href="./#api">VTK 出力と既存 API</a> も利用できます。</p>
-<aside>単位系は統一してください。大変形、変形体同士の摩擦接触、移流優勢の安定化、不定値・非対称な連立系には専用の離散化やソルバーが必要です。掲載した物性と計算例は動作検証用です。</aside>
+<aside>単位系は統一してください。移流優勢の安定化、不定値・非対称な連立系には専用の離散化やソルバーが必要です。掲載した物性と計算例は動作検証用です。</aside>
 <footer><a href="./">例題一覧に戻る</a>　 ·　 <a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト</a></footer>
 </main>
 </html>

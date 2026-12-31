@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>高次 FEM・圧密・連成・交流解析｜yoso 0.4.0</title>
+<link rel="stylesheet" href="style.css">
+<script src="advanced.js" defer></script>
+<header><nav><a class="brand" href="./">△ yoso</a><a href="#mesh">要素</a><a href="#solid">力学</a><a href="#cell">連成</a><a href="#eis">EIS</a><a href="#phase">相場</a></nav></header>
+<main>
+<p class="tag">YOSO 0.4.0　 /　 SHIKI v0.14.3</p>
+<h1>形状・材料・反応を解く</h1>
+<p>メッシュの解像度が結果に与える影響、圧縮で変化する電気抵抗、温度・濃度・応力が相互に変わる過程を追います。例題は数値検証用の仮定値を使っています。物性の同定や実験による妥当性確認は別途必要です。</p>
+<pre>git clone https://github.com/ks250206/yoso
+cd yoso
+shiki --frontend stage0 test --timeout-ms 180000
+cd examples/device
+shiki --frontend stage0 run &gt; device.csv</pre>
+<p>下の図は <code>adaptive</code> と <code>phasefield</code> の計算結果です。各ディレクトリで <code>shiki --frontend stage0 run -- field</code> を実行すると、図に使った数値を再生成できます。</p>
+<div class="sim-grid">
+<figure><b>局所細分化と要素別の誤差指標</b>
+<canvas width="600" height="600" id="adaptive-view" aria-label="正方形領域で誤差の大きい三角形を割った結果"></canvas>
+<div class="legend"></div><div class="ends"><span>小</span><span>大</span></div>
+<label>細分化回数<input type="range" min="0" max="4" value="2" id="adaptive-step"></label>
+<output id="adaptive-value" aria-live="polite"></output>
+<figcaption><a href="data/adaptive.csv">収束履歴</a> · <a href="data/adaptive-field.csv">全要素の CSV</a></figcaption></figure>
+<figure><b>Cahn–Hilliard 方程式による相分離</b>
+<canvas width="600" height="600" id="phasefield-view" aria-label="10×10 節点の秩序変数の変化"></canvas>
+<div class="legend"></div><div class="ends"><span>−1</span><span>+1</span></div>
+<label>時間ステップ<input type="range" min="1" max="30" value="25" id="phasefield-step"></label>
+<output id="phasefield-value" aria-live="polite"></output>
+<figcaption><a href="data/phasefield.csv">保存量とエネルギー</a> · <a href="data/phasefield-field.csv">全節点の CSV</a></figcaption></figure>
+</div>
+<h2 id="mesh">01　自動細分化と誤差推定</h2>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/adaptive/src/main.shiki">adaptive</a> は単位正方形で −Δu = 1、全周 u = 0 を解きます。P1 要素勾配から節点の体積重み付き平均勾配を作り、その一次補間と元の勾配との差の L² ノルムを要素別に積分します。図の全ステップで色の範囲は共通です。</p>
+<pre>let eta = y.estimate_error(m,u.values)?
+let next = y.refine(m,u.values,eta,0.55)?
+let fine = next.mesh</pre>
+<p><code>adapt_mesh(m,u.values,0.55)</code> で両方を一度に実行できます。最大指標の 55% 以上の要素の最長辺を選び、その辺を共有する全三角形・四面体を共通の順序で分割します。next.parent は各新要素の元の番号、next.values は中点補間した初期値です。再求解の前に parent を使って材料を引き継ぎ、境界条件を再選択してください。境界タグと非線形履歴の自動転送はありません。</p>
+<p>4 回で要素数は 32 から 288、全体の指標は 0.06737 から 0.02341 に変化しました。指標は真の誤差の上限を保証しません。異材界面の勾配の不連続にも反応します。</p>
+<h2>02　二次・高次の Lagrange 要素</h2>
+<p><code>lagrange(m,order,k,source)</code> はスカラー Poisson 問題用です。三角形は P2、P3、P4、四面体は P2 に対応します。P2 は <code>p2(m,k,source)</code> でも構築できます。直線辺のまま場の補間次数を上げます。高次の境界節点にも規定値が必要です。</p>
+<pre>import yoso as y
+
+fn main() -&gt; Result[Unit,String] effects { Console } {
+  let m = y.rectangle(1.0,1.0,1,1)?
+  let p = y.lagrange(m,4,[1.0,1.0],[2.0,2.0])?
+  let mut fixed: Array[y.Fixed] = []
+  for i in 0..&lt;p.points.len() {
+    let x = p.points[i].x
+    if x == 0.0 || x == 1.0 {
+      fixed = fixed.push(y.fix(i,0.0))
+    }
+  }
+  let u = p.system.solve(fixed)?
+  for i in 0..&lt;p.points.len() {
+    let x = p.points[i].x
+    assert (u.values[i]-x*(1.0-x)).abs() &lt; 1e-9
+  }
+  println(p.points.len())
+  Ok(())
+}</pre>
+<p>p.points は元の頂点と追加節点、p.connectivity は各要素の自由度番号です。係数と体積源は要素内一定。P1 用の probe や VTK 出力に追加節点をそのまま渡すことはできません。</p>
+<h2>03　軸対称ペレット</h2>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/cylinder/src/main.shiki">cylinder</a> では x を半径 r、y を軸方向 z とし、2πr の重みを含めて円柱全体を積分します。<code>axis_system</code> は定常スカラー伝導、<code>axis_pressure</code> は圧力から全周の節点力への変換、<code>axis_solid</code> は微小ひずみの等方線形弾性です。軸上の半径変位は自動的に 0 になります。応力の xx, yy, zz, xy は rr, zz, θθ, rz に対応します。</p>
+<p>半径 5 mm、厚さ 1 mm、伝導率 0.1 S/m、電圧 10 mV で電流は 78.54 µA。10 MPa の圧縮による上端変位は −0.333 µm です。<a href="data/cylinder.csv">計算結果</a></p>
+<h2>04　疎行列の選択と実測規模</h2>
+<p><code>sparse_solve(system,fixed,tol,limit,fallback)</code> は拘束を消去し、不完全 Cholesky 前処理付き共役勾配法を使います。fallback を true にすると IC(0) 失敗時に Jacobi 前処理で再試行します。元の行列で反力と自由節点の相対残差を再計算します。対称正定値系に使用してください。</p>
+<pre>cd examples/large
+shiki --frontend stage0 run -- 512 grid
+shiki --frontend stage0 run -- 262144
+shiki --frontend stage0 run -- 1000000</pre>
+<table><thead><tr><th>問題</th><th>規模</th><th>反復数</th><th>最大絶対誤差</th></tr></thead><tbody>
+<tr><td>2D 正方格子</td><td>262,144 自由度</td><td>528</td><td>1.18×10⁻⁹</td></tr>
+<tr><td>1D 鎖</td><td>262,144 節点</td><td>1</td><td>中央点で検査</td></tr>
+<tr><td>1D 鎖</td><td>1,000,000 節点</td><td>直接法</td><td>2.74×10⁻⁷</td></tr>
+</tbody></table>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/large/src/main.shiki">large</a> の 2D 例は、直角三角形要素に対応する 5 点ステンシルを直接 CSR 化し、u = x と比較しています。相対残差は 9.73×10⁻¹¹。Shiki v0.14.3 の標準 CSR は各次元 262,144 が上限です。100 万節点の例は両端の拘束を除いた三重対角系を <code>chain_solve</code> で LDLᵀ 分解します。一般の非構造 3D メッシュでの 100 万自由度は未検証です。</p>
+<h2 id="solid">05　有限変形と大回転</h2>
+<p><code>hyperelastic(E,ν)</code> は圧縮性 neo-Hookean 材料を返します。基準配置の三角形（平面ひずみ）または四面体で、変形勾配 F、体積比 J = det F、等容変形と対数体積ひずみから内力と整合接線を計算します。J ≤ 0 の試行状態を拒否します。</p>
+<pre>let previous = y.reference_state(step)
+let out = y.finite_step(step,previous,y.tolerance())?
+let next = out.state</pre>
+<p>LargeStep に mesh, materials, forces, fixed, pairs を設定します。荷重は基準配置で指定する全荷重です。cauchy は要素ごとに行優先の 3×3 真応力を格納します。反復中の接線が不定になる座屈や極限点には対応していません。回転の検証には 3D 立方体の 90° 剛体回転を使っています。</p>
+<h2>06　摩擦接触と接触抵抗</h2>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/contact/src/main.shiki">contact</a> は、接触面で自由度を分離した 2 物体を押し合わせて滑らせます。Pair に対応節点 a,b、a から b へ向く単位法線、初期すき間、分担面積、法線・接線剛性、摩擦係数を与えます。Coulomb 限界を超えたせん断力を摩擦円に戻し、滑り履歴を引き継ぎます。固定法線・対応節点による小滑り近似です。接触相手の自動探索や大滑りには使えません。</p>
+<pre>let sys = y.contact_resistance(base,pairs,out.contacts,
+                               1.0,5e5,1.0)?
+let voltage = sys.solve(bc)?</pre>
+<p>基準の面積抵抗 Rₐ（Ω m²）、基準圧力 p₀、指数 β を指定します。導通時は G = A (p/p₀)ᵝ / Rₐ を節点間に加え、開離時は G = 0 です。絶縁された各領域には基準電位が必要です。力学から電気への一方向受け渡しです。<a href="data/contact.csv">滑りと電流の CSV</a></p>
+<h2>07　粉体圧密と除荷</h2>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/powder/src/main.shiki">powder</a> は側方拘束下の平面ひずみ圧縮です。Bulk の shear と bulk はせん断・体積弾性率、density0 は初期相対密度、cap と hardening は初期降伏圧と体積硬化係数です。要素ごとに不可逆な対数体積損失 κ を更新します。</p>
+<pre>κ = max(κ_old, (−K ln J − p₀)/(K+H))
+相対密度 = ρ₀ / J</pre>
+<p>初期相対密度 0.60 は 100 MPa で 0.7465、除荷後は 0.6948 です。材料定数は仮定値です。体積硬化のみの簡略モデルで、偏差応力に依存する Drucker–Prager Cap や粒子再配列は含みません。相対密度が 1 を超える解は適用範囲外です。<a href="data/powder.csv">圧縮・除荷の CSV</a></p>
+<h2 id="cell">08　電気・熱・力学・輸送の四場連成</h2>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/device/src/main.shiki">device</a> では厚さ 100 µm の拘束膜に 30 mV を印加します。<code>device_step</code> は 1 輸送ステップにつき次の順に解き、無次元化した温度と濃度の両方が収束するまで反復します。</p>
+<ol>
+<li>温度の Arrhenius 則と要素平均濃度の比 c/c₀ から伝導率を更新します。電位と Butler–Volmer 電流を計算します。</li>
+<li>ジュール熱と界面の不可逆発熱から定常温度場を求めます。</li>
+<li>熱膨張・化学膨張を自由ひずみに加え、微小ひずみ力学の平衡と平均応力を求めます。</li>
+<li>電位と平均応力をイオン輸送に渡します。電極電流を zF で割った物質流入を加え、前時刻から同じ Δt の後退 Euler 計算をやり直します。</li>
+</ol>
+<p>電気・熱・力学は準静的で、輸送だけに時間微分があります。力学履歴は収束後に一度だけ進みます。輸送ポテンシャルの分母には体積平均温度を使います。単一移動種の現象論モデルで、伝導率と拡散係数は独立入力です。多成分電解質の電気的中性条件や Poisson 方程式を同時に課すモデルではありません。有限変形・二物体接触のソルバーは別経路です。</p>
+<pre>cd examples/device
+shiki --frontend stage0 run -- 1e-11
+shiki --frontend stage0 run -- 1e-10</pre>
+<table><thead><tr><th>D (m²/s)</th><th>左下 mol/m³</th><th>右下 mol/m³</th><th>先頭要素の平均応力</th></tr></thead><tbody>
+<tr><td><a href="data/device.csv">10⁻¹¹</a></td><td>1009.64</td><td>990.31</td><td>−0.245 MPa</td></tr>
+<tr><td><a href="data/device-fast.csv">10⁻¹⁰</a></td><td>973.07</td><td>1026.88</td><td>+1.350 MPa</td></tr>
+</tbody></table>
+<p>初期濃度 1000 mol/m³ から 5 秒後の結果です。D を増やすと電場による内部移動も強くなります。この仮定と入力条件では左右の濃度差の符号が変わります。各ステップで両電極の電流和と総物質量を検査します。</p>
+<h2 id="eis">09　複素数 FEM と EIS 順解析</h2>
+<p><code>harmonic(A,B,rhs,fixed)</code> は (A + iB)u = f を実数のブロック行列に展開します。実部の拘束番号は i、虚部は i + n です。実数化後 256 自由度以下は密行列の直接法、それ以上は BiCGSTAB を使います。周波数規約は exp(+iωt) です。</p>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/eis/src/main.shiki">eis</a> は電極間に単位交流電圧を与え、空間分布を解いて総電流から端子インピーダンスを算出します。Dielectric は伝導率 S/m と誘電率 F/m。Port は単位面積当たりの微分コンダクタンスと二重層容量を持ちます。<code>linearized_port</code> で Butler–Volmer 式の指定過電圧における傾きを利用できます。</p>
+<pre>∇·[(σ + iωε)∇φ] = 0
+Y_interface = ∂j/∂η + iωC_dl
+Z = 1 / I</pre>
+<p><code>ac_field</code> は単一周波数の節点複素電位と電極電流、<code>impedance</code> は周波数列に対する実部・虚部を返します。2D の depth には奥行き（m）を渡します。3D は 1 を指定します。線形化した界面とバルクの小信号応答が対象で、有限長拡散の周波数応答はこの例には含めていません。</p>
+<figure><img class="nyquist" src="data/nyquist.svg" alt="yoso の 37 点の計算から Zairyo が描画した Nyquist 図。2 つの容量性の弧が見える">
+<figcaption>yoso が計算した 0.1 Hz〜100 MHz の 37 点を Zairyo で描画。<a href="data/eis.csv">計算値 CSV</a> · <a href="data/nyquist.svg">SVG</a></figcaption></figure>
+<h3>Zairyo と接続する</h3>
+<p>yoso は周波数 Hz と符号付きの Re Z、Im Z（Ω）を出力します。単調な周波数列を用い、虚部の符号を反転せずに渡します。Nyquist・Bode 図、等価回路フィット、DRT、Kramers–Kronig 検定は Zairyo の役割です。</p>
+<pre>import zairyo.eis as eis
+import zairyo.eis.plot as chart
+
+let spectrum = eis.Spectrum.new(z.frequency_hz,z.real,z.imag)?
+let svg = chart.render_eis_nyquist_svg(
+  spectrum,None,chart.EisPlotConfig.default()
+)?</pre>
+<p><a href="https://github.com/ks250206/yoso/tree/main/integrations/zairyo">連携サンプル</a>だけが Zairyo に依存します。両リポジトリを同じ親ディレクトリに clone してください。図では Zairyo の既定の凡例 Observed を FEM に変更しています。</p>
+<pre>git clone https://github.com/ks250206/zairyo
+cd yoso/integrations/zairyo
+shiki lock
+shiki --frontend stage0 run &gt; nyquist.svg</pre>
+<h2 id="phase">10　Phase-field 法</h2>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/phasefield/src/main.shiki">phasefield</a> は 2 つの安定状態 ±1 をもつ二重井戸ポテンシャルを使います。勾配エネルギー係数 κ、障壁係数 b、移動度 M、安定化係数 S を Phase に設定します。自然境界、集中質量、安定化半陰解法を使います。</p>
+<pre>μ = −κ Δu_new + b (u_old³ − u_old) + S (u_new − u_old)
+Allen–Cahn       ∂u/∂t = −M μ
+Cahn–Hilliard    ∂u/∂t = M Δμ</pre>
+<p><code>allen_cahn</code> は非保存場、<code>cahn_hilliard</code> は保存場です。後者は u と μ の混合形式で解きます。返り値には節点値、化学ポテンシャル、自由エネルギー、領域積分が含まれます。図は 10×10 節点の値をそのまま着色しています。30 ステップで積分値は 0.05 を維持し、エネルギーは第 1 ステップの 0.2481 から 0.1806 に低下しました。係数と時間刻みを変更した際には保存量とエネルギーを再確認してください。</p>
+<p><code>fracture_phase(m,driving,gc,length)</code> は要素別の引張エネルギー履歴を外から与える AT2 損傷場のサブ問題です。駆動力の履歴更新と剛性劣化の反復は利用側で行います。電解析出や亀裂進展の材料モデルを自動で選ぶ機能はありません。</p>
+<footer><a href="./">全例題へ</a>　 ·　 <a href="guide.html">基本 API</a>　 ·　 <a href="nonlinear.html">非線形解析</a></footer>
+</main>
+</html>

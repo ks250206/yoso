@@ -1,0 +1,106 @@
+import fem
+import nonlinear as nl
+import coupling as cp
+import electrode as el
+import diffusion as p
+import mechanics as mech
+import rheology as r
+import solid
+import swelling as sw
+import forms
+
+/// Quasi-static electrical, thermal and mechanical solves at one transport step.
+/// The electrode current is carried by one species with charge number z.
+pub struct Device {
+  pub load: mech.LoadStep, pub conductors: Array[cp.Conductor], pub electrodes: Array[el.Electrode],
+  pub cooling: Array[p.Exchange], pub sink: Array[fem.Fixed], pub diffusivity: Array[F64],
+  pub omega: F64, pub reference_c: F64, pub charge: F64, pub expansion: F64, pub reference_t: F64,
+}
+
+pub struct DeviceState {
+  pub body: mech.MechanicalState, pub concentration: Array[F64], pub temperature: Array[F64], pub potential: Array[F64],
+}
+
+pub struct DeviceResult {
+  pub state: DeviceState, pub electric: el.Electric, pub heat: fem.Field,
+  pub mechanics: mech.Mechanics, pub feedback: nl.Coupled,
+}
+
+struct Sweep {
+  electric: el.Electric, heat: fem.Field, body: mech.Mechanics,
+  concentration: Array[F64], scaled: Array[F64],
+}
+
+fn sweep(model: Device, old: DeviceState, feedback: Array[F64], etol: nl.Tolerance, ftol: nl.Tolerance) -> Result[Sweep,String] {
+  let step = model.load
+  let m = step.domain
+  let cells = m.cells()
+  let n = m.vertices().len()
+  let mut t: Array[F64] = []
+  let mut c: Array[F64] = []
+  for i in 0..<n {
+    t = t.push(model.reference_t*feedback[i])
+    c = c.push(model.reference_c*feedback[n+i])
+  }
+  let mut conductors: Array[cp.Conductor] = []
+  for j in 0..<cells.len() {
+    let mat = model.conductors[j]
+    let mut ratio = 0.0
+    for i in cells[j].nodes { ratio += feedback[n+i]/cells[j].nodes.len().to_f64() }
+    conductors = conductors.push(cp.Conductor { sigma: mat.sigma*ratio, reference: mat.reference,
+                                                activation: mat.activation, thermal: mat.thermal })
+  }
+  let cell = cp.CellProblem { domain: m, materials: conductors, electrodes: model.electrodes,
+                              voltage: [], cooling: model.cooling, temperature: model.sink }
+  let (electric,heat) = cp.sweep(cell,t,old.potential,etol)?
+  let mut materials: Array[r.Alloy] = []
+  let mut volume = 0.0
+  for j in 0..<cells.len() {
+    let a = step.materials[j]
+    let mut average = 0.0
+    volume += cells[j].measure
+    for i in cells[j].nodes { average += heat.values[i]/cells[j].nodes.len().to_f64() }
+    let strain = a.elastic.free_strain+model.expansion*(average-model.reference_t)
+    let e = solid.Material { young: a.elastic.young, poisson: a.elastic.poisson, free_strain: strain }
+    materials = materials.push(r.Alloy { elastic: e, yield_stress: a.yield_stress, hardening: a.hardening,
+                                        reference: a.reference, rate: a.rate, exponent: a.exponent })
+  }
+  let load = mech.LoadStep { domain: m, materials: materials, forces: step.forces, fixed: step.fixed, stops: step.stops, dt: step.dt }
+  let chemistry = sw.Swelling { load: load, diffusivity: model.diffusivity, potential: electric.field.values, omega: model.omega,
+                                reference_c: model.reference_c, charge: model.charge, temperature: forms.integral(m,heat.values)?/volume }
+  let mut rates = el.nodal_injection(model.electrodes,t,electric.field.values)?
+  for i in 0..<n { rates[i] = rates[i]/(model.charge*96485.33212) }
+  let (body,updated) = sw.loaded_sweep(chemistry,old.body,old.concentration,c,ftol,rates)?
+  let mut scaled: Array[F64] = []
+  for v in heat.values { scaled = scaled.push(v/model.reference_t) }
+  for v in updated { scaled = scaled.push(v/model.reference_c) }
+  Ok(Sweep { electric: electric, heat: heat, body: body, concentration: updated, scaled: scaled })
+}
+
+fn update(model: Device, old: DeviceState, x: Array[F64], etol: nl.Tolerance, ftol: nl.Tolerance) -> Result[Array[F64],String] {
+  let reply = sweep(model,old,x,etol,ftol)?
+  Ok(reply.scaled)
+}
+
+/// Iterate two scaled feedback fields. All trials restart at the same committed time.
+pub fn device_step(model: Device, old: DeviceState, relaxation: F64, etol: nl.Tolerance,
+                   ftol: nl.Tolerance, outer: nl.Tolerance) -> Result[DeviceResult,String] {
+  let m = model.load.domain
+  let n = m.vertices().len()
+  let count = m.cells().len()
+  if model.conductors.len() != count || model.load.materials.len() != count || model.diffusivity.len() != count ||
+     old.temperature.len() != n || old.potential.len() != n || old.concentration.len() != n || model.electrodes.len() < 2 ||
+     !(model.reference_t > 0.0 && model.reference_t.is_finite() && model.reference_c > 0.0 && model.reference_c.is_finite() &&
+       model.charge != 0.0 && model.charge.is_finite() && model.expansion.is_finite() && model.omega.is_finite()) {
+    return Err("invalid device inputs")
+  }
+  let mut x: Array[F64] = []
+  for v in old.temperature { x = x.push(v/model.reference_t) }
+  for v in old.concentration { x = x.push(v/model.reference_c) }
+  let f = fn(trial: Array[F64]) { update(model,old,trial,etol,ftol) }
+  let fp = nl.couple(x,relaxation,outer,f)?
+  let result = sweep(model,old,fp.values,etol,ftol)?
+  let state = DeviceState { body: result.body.state, concentration: result.concentration,
+                            temperature: result.heat.values, potential: result.electric.field.values }
+  Ok(DeviceResult { state: state, electric: result.electric, heat: result.heat, mechanics: result.body, feedback: fp })
+}

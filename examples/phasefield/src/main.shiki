@@ -1,0 +1,32 @@
+import yoso as y
+
+// Nondimensional spinodal decomposition, zero normal flux.
+async fn main() -> Result[Unit,String] effects { Async, Console } {
+  let args = await Cli.args()?
+  let detail = args.get(0).unwrap_or("") == "field"
+  let m = y.rectangle(1.0,1.0,9,9)?
+  let phase = y.Phase { mobility: 1.0, gradient: 0.002, barrier: 1.0, stabilization: 2.0 }
+  let mut x: Array[F64] = []
+  for p in m.vertices() {
+    x = x.push(0.05+0.08*(12.566370614359*p.x).cos()*(6.28318530718*p.y).cos())
+  }
+  let initial = y.integral(m,x)?
+  if detail { println("step,node,value") } else { println("step,mass,energy,min,max") }
+  for i in 1..=30 {
+    let result = y.cahn_hilliard(m,phase,x,0.002)?
+    assert (result.mass-initial).abs() < 1e-9
+    x = result.values
+    let mut low = x[0]
+    let mut high = x[0]
+    for v in x {
+      low = low.min(v)
+      high = high.max(v)
+    }
+    if detail {
+      for j in 0..<x.len() { println(i.to_string()+","+j.to_string()+","+x[j].to_string()) }
+    } else {
+      println(i.to_string()+","+result.mass.to_string()+","+result.energy.to_string()+","+low.to_string()+","+high.to_string())
+    }
+  }
+  Ok(())
+}

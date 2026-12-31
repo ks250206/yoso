@@ -12,3 +12,12 @@ pub import coupling.{Conductor, CellProblem, Electrothermal, electrothermal}
 pub import rheology.{Alloy, History, virgin, Response, update_material}
 pub import mechanics.{Stop, LoadStep, MechanicalState, Mechanics, unloaded, mechanical_step}
 pub import swelling.{Swelling, ChemoMechanical, swelling_step}
+pub import iterative.{Iterative, sparse_solve, chain_solve}
+pub import adapt.{Refinement, estimate_error, refine, adapt_mesh, Quadratic, p2}
+pub import axis.{axis_system, axis_pressure, axis_solid}
+pub import joint.{Pair, Contact, coulomb, contact_resistance}
+pub import finite.{Bulk, hyperelastic, Volume, powder_update, LargeStep, LargeState, reference_state, Deformed, finite_step}
+pub import frequency.{Phasor, harmonic, Dielectric, Port, FrequencyResponse, ACField, linearized_port, ac_field, impedance}
+pub import phase.{Phase, PhaseResult, allen_cahn, cahn_hilliard, fracture_phase}
+pub import device.{Device, DeviceState, DeviceResult, device_step}
+pub import highorder.{Lagrange, lagrange}
