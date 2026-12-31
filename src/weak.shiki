@@ -1,0 +1,78 @@
+import fem
+import forms
+import std.geometry as g
+
+pub struct Basis { pub value: F64, pub grad: g.Vec3, pub component: Int }
+pub struct Location { pub point: g.Vec3, pub cell: Int }
+
+/// Integrate a(trial,test,x) and l(test,x) with degree-two quadrature.
+/// Trial and test are scalar shape functions tagged with their component.
+pub fn weak_form(m: fem.Mesh, components: Int,
+                 a: fn(Basis,Basis,Location) -> F64, l: fn(Basis,Location) -> F64) -> Result[fem.System,String] {
+  if components < 1 { return Err("expected positive component count") }
+  let cells = m.cells()
+  let mut parts: Array[forms.LocalForm] = []
+  for t in 0..<cells.len() {
+    let e = cells[t]
+    let mut ids: Array[Int] = []
+    for id in e.nodes {
+      for h in 0..<components { ids = ids.push(id*components+h) }
+    }
+    let n = ids.len()
+    let mut k = Array.filled(n*n,0.0)
+    let mut b = Array.filled(n,0.0)
+    for q in forms.quadrature(m,t)? {
+      let x = Location { point: q.point, cell: t }
+      let mut basis: Array[Basis] = []
+      for j in 0..<n {
+        let i = j/components
+        basis = basis.push(Basis { value: q.basis[i], grad: e.gradients[i], component: j%components })
+      }
+      for i in 0..<n {
+        b[i] = b[i]+q.weight*l(basis[i],x)
+        for j in 0..<n {
+          k[n*i+j] = k[n*i+j]+q.weight*a(basis[j],basis[i],x)
+        }
+      }
+    }
+    parts = parts.push(forms.LocalForm { dofs: ids, matrix: k, load: b })
+  }
+  forms.assemble_forms(components*m.vertices().len(),parts)
+}
+
+pub struct ErrorNorms { pub l2: F64, pub h1_semi: F64, pub node_max: F64 }
+
+pub fn error_norms(m: fem.Mesh, u: Array[F64], exact: fn(g.Vec3) -> F64,
+                   grad: fn(g.Vec3) -> g.Vec3) -> Result[ErrorNorms,String] {
+  let pts = m.vertices()
+  let cells = m.cells()
+  if pts.len() != u.len() { return Err("field length mismatch") }
+  let mut max_err = 0.0
+  let mut l2 = 0.0
+  let mut h1 = 0.0
+  for i in 0..<pts.len() {
+    let err = (u[i]-exact(pts[i])).abs()
+    if !err.is_finite() { return Err("invalid nodal value") }
+    max_err = max_err.max(err)
+  }
+  for t in 0..<cells.len() {
+    let e = cells[t]
+    let du = fem.gradient(e,u)
+    for q in forms.quadrature(m,t)? {
+      let mut err = -exact(q.point)
+      for i in 0..<e.nodes.len() { err += u[e.nodes[i]]*q.basis[i] }
+      let diff = du.sub(grad(q.point))
+      l2 += q.weight*err*err
+      h1 += q.weight*diff.dot(diff)
+    }
+  }
+  if !l2.is_finite() || !h1.is_finite() { return Err("non-finite error") }
+  Ok(ErrorNorms { l2: l2.sqrt(), h1_semi: h1.sqrt(), node_max: max_err })
+}
+
+pub fn convergence_rate(coarse: F64, fine: F64, ratio: F64) -> Result[F64,String] {
+  if !(coarse > 0.0 && fine > 0.0 && ratio > 1.0 && coarse.is_finite() && fine.is_finite() && ratio.is_finite()) {
+    return Err("expected positive errors and refinement ratio > 1")
+  }
+  Ok((coarse.ln()-fine.ln())/ratio.ln())
+}

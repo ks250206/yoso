@@ -1,0 +1,194 @@
+import std.linalg as la
+
+pub struct TimeControl {
+  pub initial: F64, pub minimum: F64, pub maximum: F64,
+  pub absolute: F64, pub relative: F64, pub attempts: Int,
+}
+
+pub struct Trajectory {
+  pub times: Array[F64], pub states: Array[Array[F64]], pub rejected: Int,
+}
+
+fn check(x: Array[F64], n: Int) -> Result[Unit,String] {
+  if n < 1 || x.len() != n { return Err("invalid output dimension") }
+  for v in x { if !v.is_finite() { return Err("non-finite state") } }
+  Ok(())
+}
+
+// First-order step doubling. Both paths start from the same committed state.
+fn attempt(x: Array[F64], t: F64, h: F64, opt: TimeControl,
+           step: fn(Array[F64],F64,F64) -> Result[Array[F64],String]) -> Result[(Array[F64],F64),String] {
+  let a = step(x,t,h)?
+  check(a,x.len())?
+  let mid = step(x,t,h/2.0)?
+  check(mid,x.len())?
+  let b = step(mid,t+h/2.0,h/2.0)?
+  check(b,x.len())?
+  let mut err = 0.0
+  for i in 0..<x.len() {
+    let scale = opt.absolute+opt.relative*b[i].abs().max(x[i].abs())
+    err = err.max((a[i]-b[i]).abs()/scale)
+  }
+  Ok((b,err))
+}
+
+pub fn integrate_time(x0: Array[F64], start: F64, end: F64, opt: TimeControl,
+                      step: fn(Array[F64],F64,F64) -> Result[Array[F64],String]) -> Result[Trajectory,String] {
+  if !(start.is_finite() && end.is_finite() && end > start && opt.minimum > 0.0 &&
+       opt.maximum.is_finite() && opt.minimum <= opt.initial && opt.initial <= opt.maximum &&
+       opt.absolute > 0.0 && opt.absolute.is_finite() && opt.relative >= 0.0 && opt.relative.is_finite() && opt.attempts > 0) {
+    return Err("invalid time controls")
+  }
+  check(x0,x0.len())?
+  let mut x = x0
+  let mut times = [start]
+  let mut states = [x0]
+  let mut t = start
+  let mut h = opt.initial
+  let mut rejected = 0
+  for _ in 0..<opt.attempts {
+    let remaining = end-t
+    h = h.min(remaining)
+    if t+h/2.0 <= t { return Err("time increment underflow") }
+    let mut reduction = 0.5
+    let mut reason = "local time error exceeds tolerance"
+    match attempt(x,t,h,opt,step) {
+      Ok(pair) => {
+        let (next,error) = pair
+        reduction = (0.9/error.max(1e-16).sqrt()).min(2.0).max(0.1)
+        if error <= 1.0 {
+          t = if h == remaining { end } else { t+h }
+          x = next
+          times = times.push(t)
+          states = states.push(x)
+          if t >= end { return Ok(Trajectory { times: times, states: states, rejected: rejected }) }
+          h = (h*reduction).max(opt.minimum).min(opt.maximum)
+          continue
+        }
+      },
+      Err(message) => { reason = message },
+    }
+    if h <= opt.minimum { return Err(reason) }
+    rejected += 1
+    h = (h*reduction).max(opt.minimum)
+  }
+  Err("time step attempt limit")
+}
+
+pub struct SampleResult { pub inputs: Array[F64], pub outputs: Array[F64] }
+
+/// Cartesian product in axis order; last axis changes fastest.
+pub fn sweep_grid(axes: Array[Array[F64]], evaluate: fn(Array[F64]) -> Result[Array[F64],String]) -> Result[Array[SampleResult],String] {
+  if axes.len() == 0 { return Err("missing parameter axes") }
+  let mut count = 1
+  for axis in axes {
+    check(axis,axis.len())?
+    if count > 1000000/axis.len() { return Err("grid exceeds one million evaluations") }
+    count *= axis.len()
+  }
+  let mut samples: Array[SampleResult] = []
+  for i in 0..<count {
+    let mut stride = count
+    let mut x: Array[F64] = []
+    for axis in axes {
+      stride = stride/axis.len()
+      x = x.push(axis[(i/stride)%axis.len()])
+    }
+    let values = evaluate(x)?
+    check(values,if i == 0 { values.len() } else { samples[0].outputs.len() })?
+    samples = samples.push(SampleResult { inputs: x, outputs: values })
+  }
+  Ok(samples)
+}
+
+pub struct FitResult {
+  pub parameters: Array[F64], pub residuals: Array[F64], pub cost: F64, pub iterations: Int,
+}
+
+fn cost(r: Array[F64]) -> F64 {
+  let mut sum = 0.0
+  for v in r { sum += 0.5*v*v }
+  sum
+}
+
+/// Bounded Levenberg-Marquardt in dimensionless coordinates. Supply scaled residuals.
+pub fn identify(start: Array[F64], lower: Array[F64], upper: Array[F64], tol: F64, limit: Int,
+                residual: fn(Array[F64]) -> Result[Array[F64],String]) -> Result[FitResult,String] {
+  let n = start.len()
+  check(start,n)?
+  check(lower,n)?
+  check(upper,n)?
+  if !(tol > 0.0 && tol < 1.0 && limit > 0) { return Err("invalid fit settings") }
+  let mut ranges: Array[F64] = []
+  for j in 0..<n {
+    if !(lower[j] < upper[j] && lower[j] <= start[j] && start[j] <= upper[j] && (upper[j]-lower[j]).is_finite()) {
+      return Err("invalid parameter interval")
+    }
+    ranges = ranges.push(upper[j]-lower[j])
+  }
+  let mut x = start
+  let mut r = residual(x)?
+  let m = r.len()
+  check(r,m)?
+  if m < n { return Err("fewer observations than parameters") }
+  let mut damping = 1e-3
+  for iter in 0..=limit {
+    let mut jac = Array.filled(m*n,0.0)
+    for j in 0..<n {
+      let mut lo = x
+      let mut hi = x
+      lo[j] = (x[j]-1e-5*ranges[j]).max(lower[j])
+      hi[j] = (x[j]+1e-5*ranges[j]).min(upper[j])
+      if hi[j] <= lo[j] { return Err("unresolved parameter interval") }
+      let a = residual(lo)?
+      let b = residual(hi)?
+      check(a,m)?
+      check(b,m)?
+      for i in 0..<m { jac[n*i+j] = (b[i]-a[i])*ranges[j]/(hi[j]-lo[j]) }
+    }
+    let mut h = Array.filled(n*n,0.0)
+    let mut g = Array.filled(n,0.0)
+    for i in 0..<m {
+      for j in 0..<n {
+        g[j] = g[j]-jac[n*i+j]*r[i]
+        for k in 0..<n { h[n*j+k] = h[n*j+k]+jac[n*i+j]*jac[n*i+k] }
+      }
+    }
+    let mut error = 0.0
+    for j in 0..<n {
+      if (x[j] == lower[j] && g[j] < 0.0) || (x[j] == upper[j] && g[j] > 0.0) {
+        for k in 0..<n {
+          h[n*j+k] = 0.0
+          h[n*k+j] = 0.0
+        }
+        g[j] = 0.0
+        h[n*j+j] = 1.0
+      }
+      error = error.max(g[j].abs()/h[n*j+j].sqrt().max(1e-15))
+      h[n*j+j] = h[n*j+j]+damping*h[n*j+j].max(1e-12)
+    }
+    if !cost(r).is_finite() || !error.is_finite() { return Err("non-finite objective") }
+    if error <= tol {
+      if la.rank(la.from_flat(m,n,jac)?)? < n { return Err("rank-deficient sensitivity matrix") }
+      return Ok(FitResult { parameters: x, residuals: r, cost: cost(r), iterations: iter })
+    }
+    if iter == limit { break }
+    let dx = la.solve(la.from_flat(n,n,h)?,g)?
+    let mut next = x
+    for j in 0..<n { next[j] = (x[j]+ranges[j]*dx[j]).max(lower[j]).min(upper[j]) }
+    match residual(next) {
+      Ok(trial) => {
+        check(trial,m)?
+        if cost(trial) < cost(r) {
+          x = next
+          r = trial
+          damping = (damping/3.0).max(1e-12)
+          continue
+        }
+      },
+      Err(_) => {},
+    }
+    damping *= 10.0
+  }
+  Err("fit did not converge")
+}

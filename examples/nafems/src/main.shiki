@@ -1,0 +1,21 @@
+import yoso as y
+import std.geometry as g
+
+// NAFEMS T4, SI. Insulated left, bottom at 100 C, convection on top and right.
+fn main() -> Result[Unit,String] effects { Console } {
+  println("elements,T_C,absolute_error_C")
+  for level in [1,2,4,8] {
+    let m = y.rectangle(0.6,1.0,3*level,5*level)?
+    let faces = y.exterior(m)?
+    let bottom = y.on_plane(m,faces,1,0.0,1e-10)?
+    let top = y.on_plane(m,faces,1,1.0,1e-10)?
+    let right = y.on_plane(m,faces,0,0.6,1e-10)?
+    let mat = y.Medium { k: y.isotropic(52.0), source: 0.0, capacity: 0.0, reaction: 0.0 }
+    let sides = [y.convection(top,750.0,0.0),y.convection(right,750.0,0.0)]
+    let s = y.steady(m,Array.filled(m.cells().len(),mat),sides,y.prescribe(bottom,1,0,100.0)?)?
+    let t = y.probe(m,s.values,g.vec3(0.6,0.2,0.0))?
+    println(m.cells().len().to_string()+","+t.to_string()+","+(t-18.3).abs().to_string())
+    if level == 8 { assert (t-18.3).abs() < 0.2 }
+  }
+  Ok(())
+}

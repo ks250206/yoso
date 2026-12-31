@@ -1,11 +1,13 @@
 # yoso（要素）
 
-純 Shiki の汎用有限要素ライブラリ v0.4.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
+純 Shiki の汎用有限要素ライブラリ v0.5.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
 
 [v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
 
 | 例題 | 学べること | 検証量 |
 | --- | --- | --- |
+| [study](examples/study/src/main.shiki) | スイープと有界最小二乗法 | 2 層の伝導率同定 |
+| [nafems](examples/nafems/src/main.shiki) | NAFEMS T4 | 温度とメッシュ収束 |
 | [adaptive](examples/adaptive/src/main.shiki) | 適応メッシュ | 誤差指標と細分化 |
 | [cylinder](examples/cylinder/src/main.shiki) | 軸対称円柱 | 電流・周方向応力 |
 | [large](examples/large/src/main.shiki) | 疎行列・三重対角系 | 残差と解析解 |

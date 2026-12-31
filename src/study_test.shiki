@@ -1,0 +1,57 @@
+import study
+import weak
+import fem
+import boundary
+import std.geometry as g
+
+fn decay(x: Array[F64], t: F64, dt: F64) -> Result[Array[F64],String] {
+  if dt > 0.3 { return Err("trial failed") }
+  Ok([x[0]/(1.0+dt)])
+}
+
+@test fn retry_without_advancing_time() -> Result[Unit,String] {
+  let opt = study.TimeControl { initial: 1.0, minimum: 1e-5, maximum: 1.0, absolute: 1e-5, relative: 1e-4, attempts: 500 }
+  let path = study.integrate_time([1.0],0.0,1.0,opt,decay)?
+  let last = path.times.len()-1
+  assert path.rejected >= 2 && path.times[last] == 1.0
+  assert (path.states[last][0]-(-1.0).exp()).abs() < 0.003
+  let bad = study.TimeControl { initial: 1.0, minimum: 0.5, maximum: 1.0, absolute: 0.1, relative: 0.0, attempts: 10 }
+  assert study.integrate_time([1.0],0.0,1.0,bad,decay).is_err()
+  Ok(())
+}
+
+fn residual(x: Array[F64]) -> Result[Array[F64],String] {
+  Ok([x[0]*x[0]-4.0,x[0]+x[1]-5.0,x[1]-3.0])
+}
+
+@test fn inverse_and_grid() -> Result[Unit,String] {
+  let fit = study.identify([1.0,1.0],[0.0,0.0],[5.0,5.0],1e-8,50,residual)?
+  assert (fit.parameters[0]-2.0).abs() < 1e-7 && (fit.parameters[1]-3.0).abs() < 1e-7
+  let grid = study.sweep_grid([[1.0,2.0],[1.0,2.0,3.0]],residual)?
+  assert grid.len() == 6 && grid[5].outputs[1] == 0.0
+  assert study.sweep_grid([[1.0],[]],residual).is_err()
+  Ok(())
+}
+
+fn manufactured(n: Int) -> Result[weak.ErrorNorms,String] {
+  let m = fem.rectangle(1.0,1.0,n,n)?
+  let a = fn(u: weak.Basis,v: weak.Basis,x: weak.Location) { u.grad.dot(v.grad) }
+  let l = fn(v: weak.Basis,x: weak.Location) { 2.0*v.value }
+  let sys = weak.weak_form(m,1,a,l)?
+  let edges = boundary.exterior(m)?
+  let mut fixed: Array[fem.Fixed] = []
+  for edge in [0.0,1.0] {
+    let side = boundary.on_plane(m,edges,0,edge,0.0)?
+    for f in boundary.prescribe(side,1,0,0.0)? { fixed = fixed.push(f) }
+  }
+  let u = sys.solve(fixed)?
+  weak.error_norms(m,u.values,fn(p: g.Vec3) { p.x*(1.0-p.x) },fn(p: g.Vec3) { g.vec3(1.0-2.0*p.x,0.0,0.0) })
+}
+
+@test fn manufactured_solution_orders() -> Result[Unit,String] {
+  let a = manufactured(4)?
+  let b = manufactured(8)?
+  assert weak.convergence_rate(a.l2,b.l2,2.0)? > 1.8
+  assert weak.convergence_rate(a.h1_semi,b.h1_semi,2.0)? > 0.9
+  Ok(())
+}

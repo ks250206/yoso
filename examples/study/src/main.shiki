@@ -1,0 +1,36 @@
+import yoso as y
+import std.geometry as g
+
+// Synthetic measurements. For a unit incoming flux across two unit layers
+// the sensor values are 1/k1 and 1/k1+1/k2.
+fn main() -> Result[Unit,String] effects { Console } {
+  let m = y.rectangle(2.0,1.0,2,1)?
+  let edges = y.exterior(m)?
+  let left = y.on_plane(m,edges,0,0.0,1e-12)?
+  let right = y.on_plane(m,edges,0,2.0,1e-12)?
+  let fixed = y.prescribe(left,1,0,0.0)?
+  let trial = fn(k: Array[F64]) -> Result[Array[F64],String] {
+    let a = y.Medium { k: y.isotropic(k[0]), source: 0.0, capacity: 0.0, reaction: 0.0 }
+    let b = y.Medium { k: y.isotropic(k[1]), source: 0.0, capacity: 0.0, reaction: 0.0 }
+    let field = y.steady(m,[a,a,b,b],[y.inflow(right,1.0)],fixed)?
+    let mid = y.probe(m,field.values,g.vec3(1.0,0.5,0.0))?
+    let end = y.probe(m,field.values,g.vec3(2.0,0.5,0.0))?
+    Ok([mid-0.5,end-0.75])
+  }
+  let grid = y.sweep_grid([[1.0,2.0,3.0],[1.0,3.0,5.0]],trial)?
+  let mut best = grid[0].inputs
+  let mut cost = 1e30
+  for point in grid {
+    let r = point.outputs
+    let loss = r[0]*r[0]+r[1]*r[1]
+    if loss < cost {
+      best = point.inputs
+      cost = loss
+    }
+  }
+  let fit = y.identify(best,[0.1,0.1],[10.0,10.0],1e-9,60,trial)?
+  assert (fit.parameters[0]-2.0).abs() < 1e-6 && (fit.parameters[1]-4.0).abs() < 1e-6
+  println("k1,k2,cost")
+  println(fit.parameters[0].to_string()+","+fit.parameters[1].to_string()+","+fit.cost.to_string())
+  Ok(())
+}
