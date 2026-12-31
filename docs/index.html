@@ -5,10 +5,26 @@
 <title>yoso（要素）｜Shiki 有限要素法ガイド</title>
 <link rel="stylesheet" href="style.css">
 <script src="plot.js" defer></script>
-<header><nav><a class="brand" href="#">△ yoso</a><a href="#run">実行</a><a href="#model">モデル</a><a href="#api">API</a><a href="https://github.com/ks250206/yoso">GitHub ↗</a></nav></header>
+<header><nav><a class="brand" href="#">△ yoso</a><a href="#examples">例題</a><a href="guide.html">API</a><a href="#pellet">連成</a><a href="https://github.com/ks250206/yoso">GitHub ↗</a></nav></header>
 <main>
 <p class="tag">SHIKI v0.14.3　 /　 有限要素法　 /　 実践ガイド</p>
-<h1>ペレット内部の電流と応力を追う</h1>
+<h1>Shiki で始める有限要素解析</h1>
+<p>yoso（要素）は三角形と四面体を使う純 Shiki の FEM ライブラリです。メッシュの準備、境界条件、方程式の組み立て、結果の評価を複数の物理モデルで共有できます。</p>
+<div class="start"><a href="guide.html">汎用 API ガイド →</a><a href="#pellet">ペレットの解析結果 ↓</a></div>
+<h2 id="examples">例題を選ぶ</h2>
+<p>各リンクから実行可能なソースに移動できます。<a href="https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3">Shiki v0.14.3</a> をインストールし、下の cooling を例題名に置き換えてください。</p>
+<pre>git clone https://github.com/ks250206/yoso
+cd yoso/examples/cooling
+shiki --frontend stage0 run</pre>
+<table><thead><tr><th>例題</th><th>モデル</th><th>確認する量</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/cooling/src/main.shiki">cooling</a></td><td>立方体の対流冷却</td><td>中心温度と熱収支</td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/aquifer/src/main.shiki">aquifer</a></td><td>二層地盤の地下水流</td><td>水頭と流出量</td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/beam/src/main.shiki">beam</a></td><td>片持ち板の平面応力</td><td>先端変位と支持反力</td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/membrane/src/main.shiki">membrane</a></td><td>分布荷重下の膜</td><td>独自の弱形式とたわみ</td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/pellet/src/main.shiki">pellet</a></td><td>電気・熱・力学・輸送</td><td>電流集中と応力</td></tr>
+</tbody></table>
+<h2 id="pellet">ペレット内部の電流と応力を追う</h2>
+
 <p>固体電解質の上に Li 層を置き、上面の中央だけを加圧して電圧をかけます。接触端の電流集中、変形、発熱、濃度の偏りを同じ断面で比較できます。図は純 Shiki の yoso が計算した VTK ファイルを読み込んでいます。</p>
 <section class="viewer" aria-label="計算結果">
 <div class="controls">
@@ -93,7 +109,7 @@ fn solve(text: String) -&gt; Result[y.Field, String] {
   }
   y.conduction(m,k,Array.filled(k.len(),0.0),bc)
 }</pre>
-<p>Gmsh で一次三角形を作り、<code>gmsh sample.geo -2 -format msh2 -o sample.msh</code> で ASCII 2.2 に出力します。上の例は y = 0〜0.001 m、z = 0、Physical Surface 1 が電解質です。四面体は -3 と <code>gmsh(text,3)</code> を使用します。境界要素のタグは取り込まないため、拘束は座標等から指定します。単位変換は行いません。</p>
+<p>Gmsh で一次三角形を作り、<code>gmsh sample.geo -2 -format msh2 -o sample.msh</code> で ASCII 2.2 に出力します。上の例は y = 0〜0.001 m、z = 0、Physical Surface 1 が電解質です。四面体は -3 と <code>gmsh(text,3)</code> を使用します。境界タグも使う場合は <a href="guide.html#boundary">gmsh_model</a> を選びます。単位変換は行いません。</p>
 <dl>
 <dt>mesh(points, cells) / rectangle(width, height, nx, ny)</dt>
 <dd>節点は std.geometry.Vec3、接続は 0 始まりの節点番号配列。要素方向は任意。混合要素、退化要素、未使用節点を拒否します。重複セル・交差・形状品質は別途点検してください。</dd>
@@ -108,6 +124,6 @@ fn solve(text: String) -&gt; Result[y.Field, String] {
 </dl>
 <h3>解法と検証</h3>
 <p>CSR 疎行列を組み立て、既知自由度の行と列を消去します。96 自由度以下は Cholesky 分解、それを超える場合は Jacobi 前処理付き共役勾配法（相対許容誤差 10⁻¹⁰、反復上限は自由度の 4 倍）です。極端な材料比や扁平要素では条件が悪化します。剛体運動や材料値を見直し、節点反力と外力の釣り合いも確認してください。</p>
-<footer><a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト ↗</a>　 ·　 yoso 0.1.0　 ·　 MIT</footer>
+<footer><a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト ↗</a>　 ·　 yoso 0.2.0　 ·　 MIT</footer>
 </main>
 </html>

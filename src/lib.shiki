@@ -1,5 +1,8 @@
-pub import fem.{rectangle, Mesh, Element, mesh, System, Solution, Fixed, fix, assemble, conduction, Field}
-pub import solid.{Material, Stress, Solid, elasticity}
+pub import fem.{cuboid, rectangle, Mesh, Element, mesh, System, Solution, Fixed, fix, assemble, conduction, Field}
+pub import solid.{plane_stress, Material, Stress, Solid, elasticity}
 pub import transport.{mean_stress, drift_step}
-pub import exchange.{TaggedMesh, gmsh, Scalar, Vector, vtk}
+pub import exchange.{Model, gmsh_model, TaggedMesh, gmsh, Scalar, Vector, vtk}
 pub import compaction.{Sample, Pellet, compact}
+pub import boundary.{Facet, exterior, tagged, on_plane, prescribe, surface_load}
+pub import diffusion.{Conductivity, isotropic, Medium, Exchange, inflow, convection, assemble_diffusion, steady, advance}
+pub import forms.{LocalForm, assemble_forms, QuadraturePoint, quadrature, integral, probe}

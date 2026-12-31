@@ -1,0 +1,163 @@
+import fem
+import std.geometry as g
+
+/// Exterior edge (2D) or triangle (3D); normal points away from the owner.
+pub struct Facet {
+  pub nodes: Array[Int], pub normal: g.Vec3, pub measure: F64,
+  pub owner: Int, pub tag: Int,
+}
+
+pub fn face_key(nodes: Array[Int]) -> String {
+  let mut ids = nodes
+  for i in 0..<ids.len() {
+    for j in (i+1)..<ids.len() {
+      if ids[j] < ids[i] {
+        let tmp = ids[i]
+        ids[i] = ids[j]
+        ids[j] = tmp
+      }
+    }
+  }
+  let mut key = ""
+  for i in ids { key += "/" + i.to_string() }
+  key
+}
+
+pub fn tagged_exterior(m: fem.Mesh, tags: Map[String, Int]) -> Result[Array[Facet], String] {
+  let cells = m.cells()
+  let d = m.dimension()
+  let mut first: Map[String, Int] = Map.new()
+  let mut candidates: Array[Facet] = []
+  let mut shared: Array[Bool] = []
+  for t in 0..<cells.len() {
+    let e = cells[t]
+    for i in 0..=d {
+      let mut nodes: Array[Int] = []
+      for j in 0..=d {
+        if i != j { nodes = nodes.push(e.nodes[j]) }
+      }
+      let key = face_key(nodes)
+      let idx = first.get(key).unwrap_or(-1)
+      // grad N_i points towards the opposite vertex and has norm 1/altitude.
+      let grad = e.gradients[i]
+      let length = grad.norm()
+      let normal = grad.scale(-1.0 / length)
+      if idx >= 0 {
+        if shared[idx] || normal.dot(candidates[idx].normal) >= 0.0 {
+          return Err("overlapping or non-manifold facets")
+        }
+        shared[idx] = true
+      } else {
+        first = first.insert(key,candidates.len())
+        shared = shared.push(false)
+        candidates = candidates.push(Facet {
+          nodes: nodes, normal: normal, measure: d.to_f64() * e.measure * length,
+          owner: t, tag: tags.get(key).unwrap_or(0),
+        })
+      }
+    }
+  }
+  let mut out: Array[Facet] = []
+  for i in 0..<candidates.len() {
+    if !shared[i] { out = out.push(candidates[i]) }
+  }
+  Ok(out)
+}
+
+pub fn exterior(m: fem.Mesh) -> Result[Array[Facet], String] {
+  let tags: Map[String,Int] = Map.new()
+  tagged_exterior(m,tags)
+}
+
+pub fn tagged(faces: Array[Facet], tag: Int) -> Result[Array[Facet], String] {
+  let mut out: Array[Facet] = []
+  for f in faces {
+    if f.tag == tag { out = out.push(f) }
+  }
+  if out.len() == 0 { return Err("boundary tag not found") }
+  Ok(out)
+}
+
+pub fn check_face(m: fem.Mesh, f: Facet) -> Result[Unit, String] {
+  let cells = m.cells()
+  let d = m.dimension()
+  if f.nodes.len() != d || f.owner < 0 || f.owner >= cells.len() {
+    return Err("invalid facet")
+  }
+  let e = cells[f.owner]
+  let mut opposite = -1
+  for j in 0..=d {
+    let mut found = false
+    for i in f.nodes {
+      if e.nodes[j] == i { found = true }
+    }
+    if !found {
+      if opposite >= 0 { return Err("facet does not belong to element") }
+      opposite = j
+    }
+  }
+  let grad = e.gradients[opposite]
+  let norm = grad.norm()
+  if !(f.measure > 0.0 && f.measure.is_finite() && (f.measure / (d.to_f64()*e.measure*norm)-1.0).abs() < 1e-10 &&
+       f.normal.add(grad.scale(1.0/norm)).norm() < 1e-10) {
+    return Err("inconsistent facet geometry")
+  }
+  Ok(())
+}
+
+/// All vertices must lie within tolerance of coordinate[axis] = value.
+pub fn on_plane(m: fem.Mesh, faces: Array[Facet], axis: Int, value: F64, tol: F64) -> Result[Array[Facet], String] {
+  if axis < 0 || axis >= m.dimension() || !value.is_finite() || !tol.is_finite() || tol < 0.0 {
+    return Err("invalid plane")
+  }
+  let points = m.vertices()
+  let mut out: Array[Facet] = []
+  for f in faces {
+    check_face(m,f)?
+    let mut ok = true
+    for i in f.nodes {
+      if (points[i].to_array()[axis]-value).abs() > tol { ok = false }
+    }
+    if ok { out = out.push(f) }
+  }
+  if out.len() == 0 { return Err("no facets on plane") }
+  Ok(out)
+}
+
+/// Scalar: components=1, axis=0. Vector: components=dimension.
+pub fn prescribe(faces: Array[Facet], components: Int, axis: Int, value: F64) -> Result[Array[fem.Fixed], String] {
+  if faces.len() == 0 || components < 1 || axis < 0 || axis >= components || !value.is_finite() {
+    return Err("invalid prescribed boundary")
+  }
+  let mut seen: Map[Int,Bool] = Map.new()
+  let mut bc: Array[fem.Fixed] = []
+  for f in faces {
+    for i in f.nodes {
+      if !seen.get(i).is_some() {
+        seen = seen.insert(i,true)
+        bc = bc.push(fem.fix(components*i+axis,value))
+      }
+    }
+  }
+  Ok(bc)
+}
+
+/// Integrate traction - pressure * n on each selected boundary simplex.
+pub fn surface_load(m: fem.Mesh, faces: Array[Facet], traction: g.Vec3, pressure: F64) -> Result[Array[F64], String] {
+  let d = m.dimension()
+  if faces.len() == 0 || (d == 2 && traction.z != 0.0) || !pressure.is_finite() {
+    return Err("invalid surface load")
+  }
+  let mut b = Array.filled(d*m.vertices().len(),0.0)
+  for f in faces {
+    check_face(m,f)?
+    let force = traction.sub(f.normal.scale(pressure)).scale(f.measure/d.to_f64()).to_array()
+    for i in f.nodes {
+      for a in 0..<d {
+        b[d*i+a] = b[d*i+a] + force[a]
+        if !b[d*i+a].is_finite() { return Err("invalid nodal force") }
+      }
+    }
+  }
+  Ok(b)
+}

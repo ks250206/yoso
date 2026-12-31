@@ -1,0 +1,78 @@
+import diffusion as p
+import fem
+import boundary as b
+
+@test fn convection_slab_3d() -> Result[Unit,String] {
+  let m = fem.cuboid(2.0,1.0,1.0,4,2,2)?
+  let sides = b.exterior(m)?
+  let left = b.on_plane(m,sides,0,0.0,1e-9)?
+  let right = b.on_plane(m,sides,0,2.0,1e-9)?
+  let mat = p.Medium { k: p.isotropic(2.0), capacity: 0.0, reaction: 0.0, source: 0.0 }
+  let media = Array.filled(m.cells().len(),mat)
+  let field = p.steady(m,media,[p.inflow(left,6.0),p.convection(right,3.0,20.0)],[])?
+  let points = m.vertices()
+  for i in 0..<points.len() {
+    assert (field.values[i]-(28.0-3.0*points[i].x)).abs() < 1e-9
+  }
+  for q in field.flux { assert (q.x-6.0).abs() < 1e-9 && q.y.abs() < 1e-9 && q.z.abs() < 1e-9 }
+  assert p.steady(m,media,[p.inflow(left,1.0)],[]).is_err()
+  assert p.steady(m,media,[p.convection(right,-1.0,0.0)],[]).is_err()
+  Ok(())
+}
+
+@test fn anisotropic_patch() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,4,4)?
+  let points = m.vertices()
+  let mut bc: Array[fem.Fixed] = []
+  for i in 0..<points.len() {
+    let v = points[i]
+    if v.x == 0.0 || v.y == 0.0 || v.x == 1.0 || v.y == 1.0 {
+      bc = bc.push(fem.fix(i,2.0*v.x-v.y))
+    }
+  }
+  let k = p.Conductivity { xx: 3.0, yy: 2.0, xy: 0.5, zz: 0.0, xz: 0.0, yz: 0.0 }
+  let mat = p.Medium { k: k, capacity: 1.0, reaction: 0.0, source: 0.0 }
+  let u = p.steady(m,Array.filled(32,mat),[],bc)?
+  for q in u.flux { assert (q.x+5.5).abs() < 1e-9 && (q.y-1.0).abs() < 1e-9 }
+  let bad = p.Conductivity { xx: 1.0, yy: 1.0, xy: 2.0, zz: 1.0, xz: 0.0, yz: 0.0 }
+  let invalid = p.Medium { k: bad, capacity: 1.0, reaction: 0.0, source: 0.0 }
+  assert p.steady(m,Array.filled(32,invalid),[],bc).is_err()
+  Ok(())
+}
+
+@test fn implicit_reaction() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,10,10)?
+  let mat = p.Medium { k: p.isotropic(1.0), capacity: 2.0, reaction: 4.0, source: 8.0 }
+  let media = Array.filled(200,mat)
+  let mut old = Array.filled(121,10.0)
+  let mut expected = 10.0
+  for _ in 0..<3 {
+    let u = p.advance(m,media,[],[],old,0.5)?
+    expected = (expected+2.0)/2.0
+    for v in u.values { assert (v-expected).abs() < 1e-7 }
+    old = u.values
+  }
+  assert p.advance(m,media,[],[],old,0.0).is_err()
+  assert p.advance(m,media,[],[],[0.0],0.5).is_err()
+  Ok(())
+}
+
+@test fn consistent_mass_modes() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  let mat = p.Medium { k: p.isotropic(1.0), capacity: 1.0, reaction: 0.0, source: 0.0 }
+  // For x-1/2 on this two-triangle mesh K u = 12 M u.
+  let u = p.advance(m,[mat,mat],[],[],[0.0,1.0,0.0,1.0],0.25)?
+  assert (u.values[0]-0.375).abs() < 1e-9 && (u.values[3]-0.625).abs() < 1e-9
+  Ok(())
+}
+
+@test fn isolated_domain_needs_own_anchor() -> Result[Unit,String] {
+  let grid = fem.rectangle(2.0,1.0,2,1)?
+  let m = fem.mesh(grid.vertices(),[[0,1,3],[2,5,4]])?
+  let free = p.Medium { k: p.isotropic(1.0), capacity: 0.0, reaction: 0.0, source: 0.0 }
+  let sink = p.Medium { k: p.isotropic(1.0), capacity: 0.0, reaction: 3.0, source: 6.0 }
+  assert p.steady(m,[sink,free],[],[fem.fix(1,1.0)]).is_err()
+  let u = p.steady(m,[sink,free],[],[fem.fix(5,4.0)])?
+  assert (u.values[1]-2.0).abs() < 1e-10 && (u.values[4]-4.0).abs() < 1e-10
+  Ok(())
+}

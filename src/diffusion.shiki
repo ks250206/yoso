@@ -1,0 +1,157 @@
+import fem
+import boundary
+import std.geometry as g
+import std.sparse as sp
+
+/// Symmetric tensor in global coordinates. In 2D set xz = yz = 0.
+pub struct Conductivity {
+  pub xx: F64, pub yy: F64, pub zz: F64,
+  pub xy: F64, pub xz: F64, pub yz: F64,
+}
+
+pub fn isotropic(k: F64) -> Conductivity {
+  Conductivity { xx: k, yy: k, zz: k, xy: 0.0, xz: 0.0, yz: 0.0 }
+}
+
+fn apply_tensor(k: Conductivity, v: g.Vec3) -> g.Vec3 {
+  g.vec3(k.xx*v.x + k.xy*v.y + k.xz*v.z,
+         k.xy*v.x + k.yy*v.y + k.yz*v.z,
+         k.xz*v.x + k.yz*v.y + k.zz*v.z)
+}
+
+fn positive(k: Conductivity, d: Int) -> Bool {
+  if !k.xx.is_finite() || !k.yy.is_finite() || !k.zz.is_finite() ||
+     !k.xy.is_finite() || !k.xz.is_finite() || !k.yz.is_finite() || k.xx <= 0.0 { return false }
+  // Schur complements avoid the scale dependence of a determinant cutoff.
+  let y = k.yy - k.xy*(k.xy/k.xx)
+  if !(y > 0.0) { return false }
+  if d == 2 { return k.xz == 0.0 && k.yz == 0.0 }
+  let b = k.yz - k.xy*(k.xz/k.xx)
+  k.zz - k.xz*(k.xz/k.xx) - b*(b/y) > 0.0
+}
+
+/// capacity * du/dt - div(k grad u) + reaction * u = source
+pub struct Medium {
+  pub k: Conductivity, pub capacity: F64, pub reaction: F64, pub source: F64,
+}
+
+/// Positive input enters the domain. Robin transfer removes h*(u-ambient).
+pub struct Exchange {
+  pub faces: Array[boundary.Facet], pub input: F64, pub h: F64, pub ambient: F64,
+}
+
+pub fn inflow(faces: Array[boundary.Facet], input: F64) -> Exchange {
+  Exchange { faces: faces, input: input, h: 0.0, ambient: 0.0 }
+}
+
+pub fn convection(faces: Array[boundary.Facet], h: F64, ambient: F64) -> Exchange {
+  Exchange { faces: faces, input: 0.0, h: h, ambient: ambient }
+}
+
+/// Exact P1 mass on a simplex with count vertices, including boundary facets.
+fn mass(measure: F64, count: Int, diagonal: Bool) -> F64 {
+  measure * (if diagonal { 2.0 } else { 1.0 }) / (count*(count+1)).to_f64()
+}
+
+fn build(m: fem.Mesh, media: Array[Medium], sides: Array[Exchange], old: Array[F64], inv_dt: F64) -> Result[(fem.System,Array[Int]),String] {
+  let n = m.vertices().len()
+  let cells = m.cells()
+  let d = m.dimension()
+  if media.len() != cells.len() { return Err("expected one medium per cell") }
+  let mut anchors: Array[Int] = []
+  let mut rows: Array[Int] = []
+  let mut cols: Array[Int] = []
+  let mut entries: Array[F64] = []
+  let mut load = Array.filled(n,0.0)
+  for t in 0..<cells.len() {
+    let e = cells[t]
+    let mat = media[t]
+    if !positive(mat.k,d) || !(mat.capacity >= 0.0 && mat.capacity.is_finite() &&
+        mat.reaction >= 0.0 && mat.reaction.is_finite() && mat.source.is_finite()) {
+      return Err("expected positive definite diffusion, nonnegative capacity and reaction, finite source")
+    }
+    let c = mat.capacity * inv_dt
+    if c + mat.reaction > 0.0 { for i in e.nodes { anchors = anchors.push(i) } }
+    for i in 0..=d {
+      let a = e.nodes[i]
+      let kg = apply_tensor(mat.k,e.gradients[i])
+      load[a] = load[a] + mat.source * e.measure / (d+1).to_f64()
+      for j in i..=d {
+        let b = e.nodes[j]
+        let mij = mass(e.measure,d+1,i == j)
+        let v = e.measure * kg.dot(e.gradients[j]) + (c + mat.reaction)*mij
+        rows = rows.push(a)
+        cols = cols.push(b)
+        entries = entries.push(v)
+        if inv_dt > 0.0 { load[a] = load[a] + c*mij*old[b] }
+        if i != j {
+          rows = rows.push(b)
+          cols = cols.push(a)
+          entries = entries.push(v)
+          if inv_dt > 0.0 { load[b] = load[b] + c*mij*old[a] }
+        }
+      }
+    }
+  }
+  for side in sides {
+    if side.faces.len() == 0 || !side.input.is_finite() || !side.h.is_finite() || side.h < 0.0 || !side.ambient.is_finite() {
+      return Err("invalid boundary exchange")
+    }
+    for f in side.faces {
+      boundary.check_face(m,f)?
+      if side.h > 0.0 { for i in f.nodes { anchors = anchors.push(i) } }
+      for a in f.nodes {
+        load[a] = load[a] + (side.input + side.h*side.ambient)*f.measure/d.to_f64()
+        if side.h > 0.0 {
+          for b in f.nodes {
+            rows = rows.push(a)
+            cols = cols.push(b)
+            entries = entries.push(side.h * mass(f.measure,d,a == b))
+          }
+        }
+      }
+    }
+  }
+  let system = fem.System { stiffness: sp.coo(n,n,rows,cols,entries)?, load: load }
+  Ok((system,anchors))
+}
+
+/// Steady weak form, before prescribed values. Call steady for nullspace checks.
+pub fn assemble_diffusion(m: fem.Mesh, media: Array[Medium], sides: Array[Exchange]) -> Result[fem.System,String] {
+  let (sys, _) = build(m,media,sides,[],0.0)?
+  Ok(sys)
+}
+
+fn solve(m: fem.Mesh, media: Array[Medium], sides: Array[Exchange], fixed: Array[fem.Fixed], old: Array[F64], inv_dt: F64) -> Result[fem.Field,String] {
+  let (sys,anchors) = build(m,media,sides,old,inv_dt)?
+  fem.check_anchors(sys,fixed,anchors)?
+  let sol = sys.solve(fixed)?
+  let cells = m.cells()
+  let mut flux: Array[g.Vec3] = []
+  let mut power: Array[F64] = []
+  for t in 0..<cells.len() {
+    let e = cells[t]
+    let grad = fem.gradient(e,sol.values)
+    let q = apply_tensor(media[t].k,grad).scale(-1.0)
+    let p = -q.dot(grad)
+    if !p.is_finite() { return Err("non-finite flux or dissipation") }
+    flux = flux.push(q)
+    power = power.push(p)
+  }
+  Ok(fem.Field { values: sol.values, flux: flux, dissipation: power, reactions: sol.reactions, iterations: sol.iterations })
+}
+
+pub fn steady(m: fem.Mesh, media: Array[Medium], sides: Array[Exchange], fixed: Array[fem.Fixed]) -> Result[fem.Field,String] {
+  solve(m,media,sides,fixed,[],0.0)
+}
+
+/// Backward Euler with consistent mass. Supply coefficients and loads at t+dt.
+pub fn advance(m: fem.Mesh, media: Array[Medium], sides: Array[Exchange], fixed: Array[fem.Fixed], old: Array[F64], dt: F64) -> Result[fem.Field,String] {
+  if old.len() != m.vertices().len() || !(dt > 0.0 && dt.is_finite() && (1.0/dt).is_finite()) {
+    return Err("invalid previous state or time step")
+  }
+  for v in old {
+    if !v.is_finite() { return Err("non-finite previous value") }
+  }
+  solve(m,media,sides,fixed,old,1.0/dt)
+}

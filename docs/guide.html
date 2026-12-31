@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>汎用 FEM API と計算例｜yoso</title>
+<link rel="stylesheet" href="style.css">
+<header><nav><a class="brand" href="./">△ yoso</a><a href="#boundary">境界</a><a href="#pde">拡散</a><a href="#solid">力学</a><a href="#forms">弱形式</a></nav></header>
+<main>
+<p class="tag">YOSO 0.2.0　 /　 SHIKI v0.14.3</p>
+<h1>メッシュから計算結果まで</h1>
+<p>まず解きたい方程式を選びます。熱や地下水のように節点ごとに未知数が一つなら <code>steady</code> または <code>advance</code>、変位を求めるなら <code>elasticity</code> または <code>plane_stress</code> を使います。独自の方程式は <a href="#forms">要素行列から組み立て</a>られます。</p>
+<p>自分のプロジェクトと同じ親ディレクトリに <a href="https://github.com/ks250206/yoso">yoso</a> を clone し、shiki.toml の [dependencies] に <code>yoso = { path = "../yoso" }</code> を追加します。以下は短い定常熱伝導の例です。</p>
+<pre>import yoso as y
+import std.geometry as g
+
+fn main() -&gt; Result[Unit,String] effects { Console } {
+  let m = y.cuboid(2.0,1.0,1.0,4,2,2)?
+  let faces = y.exterior(m)?
+  let left = y.on_plane(m,faces,0,0.0,1e-9)?
+  let right = y.on_plane(m,faces,0,2.0,1e-9)?
+  let mat = y.Medium {
+    k: y.isotropic(2.0), capacity: 0.0,
+    reaction: 0.0, source: 0.0
+  }
+  let media = Array.filled(m.cells().len(),mat)
+  let hot = y.inflow(left,6.0)
+  let air = y.convection(right,3.0,20.0)
+  let t = y.steady(m,media,[hot,air],[])?
+  println(y.probe(m,t.values,g.vec3(1.0,0.5,0.5))?)
+  Ok(())
+}</pre>
+<p>左面に 6 W/m² を加え、右面を 20 ℃ の空気で冷却します。熱伝達率は 3 W/(m² K)、熱伝導率は 2 W/(m K)。右面は 22 ℃、温度勾配は −3 K/m なので、中央の出力は <b>25 ℃</b> です。</p>
+<h2 id="boundary">01　領域と境界の選択</h2>
+<dl>
+<dt>rectangle(w, h, nx, ny) ・ cuboid(w, h, depth, nx, ny, nz)</dt>
+<dd>原点から正方向に分割。長方形は各区画 2 三角形、直方体は各区画 6 四面体です。既存メッシュには <code>mesh(points,cells)</code> を使います。座標は Vec3、2D は z=0、節点番号は 0 始まりです。</dd>
+<dt>exterior(m) ・ on_plane(m, faces, axis, value, tol)</dt>
+<dd>共有面を除外し、外向き単位法線 normal、辺長または面積 measure、所有要素 owner、節点 nodes を返します。axis は x=0、y=1、z=2。面の全頂点が指定座標の許容差内にあるものを選びます。空の選択はエラーです。</dd>
+<dt>gmsh_model(text, dim) ・ tagged(model.faces, id)</dt>
+<dd>Gmsh 2.2 ASCII の一次要素に対応します。領域は model.domain、要素別の物理番号は model.regions、外表面の物理番号は各 Facet.tag です。2D は Physical Curve、3D は Physical Surface を指定してください。内部界面は対象外です。タグのない外表面は 0 です。</dd>
+<dt>prescribe(faces, components, axis, value)</dt>
+<dd>同じ選択内で重複する節点をまとめます。温度は (1,0)、2D の y 変位は (2,1) を指定します。複数の選択を連結するときは同一自由度を二重に指定しないでください。</dd>
+</dl>
+<pre>let model = y.gmsh_model(text,3)?
+let wall = y.tagged(model.faces,12)?
+let fixed = y.prescribe(wall,1,0,298.15)?</pre>
+<h2 id="pde">02　定常・非定常の拡散と反応</h2>
+<pre>c ∂u/∂t − div(K ∇u) + r u = f
+q = −K ∇u
+q · n = h (u − u∞) − input</pre>
+<p>各要素に Medium を 1 個ずつ割り当てます。capacity が c、k が K、reaction が r、source が f です。c と r は非負です。K は正定値対称で、<code>isotropic(k)</code> または全体座標系での <code>Conductivity { xx, yy, zz, xy, xz, yz }</code> を指定します。2D では xz と yz をゼロにします。</p>
+<table><thead><tr><th>問題</th><th>u</th><th>K</th><th>c</th></tr></thead><tbody>
+<tr><td>熱伝導</td><td>温度</td><td>熱伝導率</td><td>体積熱容量</td></tr>
+<tr><td>地下水流</td><td>水頭</td><td>透水係数</td><td>比貯留係数</td></tr>
+<tr><td>物質拡散</td><td>濃度</td><td>拡散係数</td><td>1</td></tr>
+<tr><td>定常電流</td><td>電位</td><td>電気伝導率</td><td>0</td></tr>
+</tbody></table>
+<p><code>inflow(faces,input)</code> は領域内へ正の流入、<code>convection(faces,h,ambient)</code> は外部との交換です。重なった指定は加算されます。未指定面は流束ゼロです。定常問題では各連結成分に規定値、正の反応、正の熱伝達率のいずれかが必要です。</p>
+<p><code>steady(m,media,sides,fixed)</code> は定常解、<code>advance(m,media,sides,fixed,old,dt)</code> は整合質量行列を用いる後退 Euler 法の 1 ステップです。old は前の節点値、係数・外力・境界条件は次の時刻の値を渡します。時間ごとに再組み立てします。時間刻みを半減して時間離散化誤差を確認してください。</p>
+<h3>対流で冷える金属立方体</h3>
+<p>一辺 10 mm の立方体を 100 ℃ から 20 ℃ の空気で冷やします。全 6 面で h = 80 W/(m² K)、時間刻み 10 s、162 四面体です。各ステップで蓄熱量の減少と境界からの放熱を照合します。</p>
+<figure>
+<svg viewBox="0 0 640 300" role="img" aria-label="中心温度は開始時の100度から100秒後に43.38度へ低下">
+<g fill="none" stroke="#cfdbda"><path d="M60 30H610 M60 90H610 M60 150H610 M60 210H610 M60 270H610"/></g>
+<g fill="#284b54" font-size="16" text-anchor="end"><text x="52" y="35">100°C</text><text x="52" y="95">80</text><text x="52" y="155">60</text><text x="52" y="215">40</text><text x="52" y="275">20</text></g>
+<g fill="#284b54" font-size="16" text-anchor="middle"><text x="60" y="294">0</text><text x="335" y="294">50</text><text x="610" y="294">100 s</text></g>
+<polyline fill="none" stroke="#02685d" stroke-width="4" points="60.0,30.00 115.0,55.63 170.0,80.55 225.0,102.67 280.0,122.22 335.0,139.48 390.0,154.73 445.0,168.19 500.0,180.08 555.0,190.59 610.0,199.86"/>
+<text x="600" y="185" font-size="18" text-anchor="end" fill="#02685d">43.38 °C</text>
+</svg>
+<figcaption>中心温度の計算値。<a href="cooling.csv" download>絶対温度と余剰熱量の CSV</a> · <a href="https://github.com/ks250206/yoso/blob/main/examples/cooling/src/main.shiki">計算コード</a></figcaption>
+</figure>
+<h3>二層地盤を横切る地下水</h3>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/aquifer/src/main.shiki">aquifer</a> では、長さ 50 m ずつ、透水係数が 2×10⁻⁴ と 10⁻⁴ m/s の地層を直列に置きます。左から 10⁻⁶ m/s で流入し右端の水頭が 10 m なら、境界の水頭は 10 + 50 × 10⁻⁶ / 10⁻⁴ = 10.5 m です。水頭を probe、単位奥行き当たりの流出量を規定節点の反力の負の総和で確認します。</p>
+<h2 id="solid">03　薄板と立体の線形弾性</h2>
+<p>面外の伸縮が拘束された断面や 3D 立体には <code>elasticity</code>、面外応力がゼロの薄い板の面内変形には <code>plane_stress</code> を使います。後者で板の面外曲げは扱えません。いずれも要素ごとに Young 率、Poisson 比、各軸の自由膨張ひずみを Material に指定します。</p>
+<p><code>surface_load(m,faces,traction,pressure)</code> は面力 traction − pressure × normal を等価節点力に変換します。圧力は圧縮正。2D は単位厚さで、荷重ベクトルは節点ごとに x, y の順です。<a href="https://github.com/ks250206/yoso/blob/main/examples/beam/src/main.shiki">片持ち板の例</a>では、端面のせん断力に対する先端変位が約 −4.81 µm、支持反力は 2000 N/m です。曲げが支配的な問題では一次三角形が硬めの結果を与え得るので、分割を増やして確認してください。</p>
+<h2 id="forms">04　独自の弱形式を追加する</h2>
+<ol>
+<li><code>quadrature(m,t)</code> で要素 t の積分点 point、形状関数値 basis、面積・体積込みの重み weight を取得します。三角形 3 点、四面体 4 点で二次多項式まで厳密です。一次形状関数の勾配は各 Element.gradients にあります。</li>
+<li><code>LocalForm { dofs, matrix, load }</code> に全体自由度番号、行優先の局所行列、局所荷重を渡します。同じ自由度への寄与を <code>assemble_forms(ndof,parts)</code> が加算します。境界項や点荷重も追加できます。</li>
+<li><code>system.solve(fixed)</code> の結果から values、reactions、iterations を読みます。拘束後に対称正定値となる系に限ります。独自の系では零空間・拘束の妥当性を利用者が確認してください。</li>
+</ol>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/membrane/src/main.shiki">膜の例</a>は一辺 1 m、張力 100 N/m、分布荷重 p = 1 + x Pa の膜を解きます。∫pNᵢ を積分し、四辺固定で中央のたわみは約 1.10 mm、反力の合計は −1.5 N です。</p>
+<h3>結果を取り出す</h3>
+<p><code>probe(m,values,point)</code> は節点値を一次補間します。領域外ならエラーです。全要素を順に探すため少数の観測点向きです。<code>integral(m,values)</code> は節点値の領域積分、要素別の定数は各要素の measure を掛けて加算します。<a href="./#api">VTK 出力と既存 API</a> も利用できます。</p>
+<aside>単位系は統一してください。大変形、塑性接触、移流優勢の安定化、不定値・非対称な連立系には専用の離散化やソルバーが必要です。掲載した物性と計算例は動作検証用です。</aside>
+<footer><a href="./">例題一覧に戻る</a>　 ·　 <a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト</a></footer>
+</main>
+</html>

@@ -1,3 +1,4 @@
+import boundary
 import fem
 import std.geometry as g
 
@@ -7,8 +8,23 @@ fn words(line: String) -> Array[String] {
   line.replace("\t"," ").split(" ").iter().filter(fn(s: String) { !s.is_empty() }).collect()
 }
 
+pub struct Model {
+  pub domain: fem.Mesh, pub regions: Array[Int], pub faces: Array[boundary.Facet],
+}
+
+pub fn gmsh_model(text: String, dim: Int) -> Result[Model, String] {
+  let (volume, tags) = parse_mesh(text,dim)?
+  Ok(Model { domain: volume.domain, regions: volume.regions, faces: boundary.tagged_exterior(volume.domain,tags)? })
+}
+
 /// Gmsh MSH 2.2 ASCII. Select linear volume or surface cells; preserve physical IDs.
 pub fn gmsh(text: String, dim: Int) -> Result[TaggedMesh, String] {
+  let (volume, _) = parse_mesh(text,dim)?
+  Ok(volume)
+}
+
+fn parse_mesh(text: String, dim: Int) -> Result[(TaggedMesh, Map[String,Int]), String] {
+  let mut sides: Map[String,Int] = Map.new()
   let lines = text.replace("\r","").split("\n")
   if (dim != 2 && dim != 3) || lines.len() < 9 || lines[0].trim() != "$MeshFormat" || lines[1].trim() != "2.2 0 8" || lines[2].trim() != "$EndMeshFormat" {
     return Err("expected Gmsh 2.2 ASCII")
@@ -42,21 +58,28 @@ pub fn gmsh(text: String, dim: Int) -> Result[TaggedMesh, String] {
     let w = words(lines[pos+t])
     if w.len() < 3 { return Err("invalid element") }
     let kind = w[1].to_int().ok_or("invalid element type")?
-    if kind == 15 || kind == 1 || (dim == 3 && kind == 2) { continue }
-    if kind != (if dim == 2 { 2 } else { 4 }) { return Err("unsupported Gmsh element") }
+    if kind == 15 || (dim == 3 && kind == 1) { continue }
+    let side = kind == (if dim == 2 { 1 } else { 2 })
+    if !side && kind != (if dim == 2 { 2 } else { 4 }) { return Err("unsupported Gmsh element") }
     let nt = w[2].to_int().ok_or("invalid tag count")?
-    if nt < 0 || nt != w.len() - 4 - dim { return Err("invalid connectivity") }
+    if nt < 0 || nt != w.len() - 3 - (if side { dim } else { dim+1 }) { return Err("invalid connectivity") }
     let tag = if nt == 0 { 0 } else { w[3].to_int().ok_or("invalid physical id")? }
-    tags = tags.push(tag)
     let mut cell: Array[Int] = []
     for j in (3+nt)..<w.len() {
       let id = w[j].to_int().ok_or("invalid index")?
       cell = cell.push(ids.get(id).ok_or("unknown node")?)
     }
-    cells = cells.push(cell)
+    if side {
+      let key = boundary.face_key(cell)
+      if sides.get(key).is_some() { return Err("duplicate Gmsh boundary") }
+      sides = sides.insert(key,tag)
+    } else {
+      tags = tags.push(tag)
+      cells = cells.push(cell)
+    }
   }
   if lines[pos+total].trim() != "$EndElements" { return Err("missing EndElements") }
-  Ok(TaggedMesh { domain: fem.mesh(points,cells)?, regions: tags })
+  Ok((TaggedMesh { domain: fem.mesh(points,cells)?, regions: tags },sides))
 }
 
 pub struct Scalar { pub name: String, pub data: Array[F64] }

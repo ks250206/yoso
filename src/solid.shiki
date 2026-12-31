@@ -19,11 +19,11 @@ pub struct Solid {
   pub iterations: Int,
 }
 
-fn recover(du: Array[F64], lambda: F64, mu: F64, expansion: F64) -> Result[Stress, String] {
-  let p = lambda * (du[0] + du[4] + du[8] - 3.0 * expansion)
+fn recover(thin: Bool, du: Array[F64], lambda: F64, mu: F64, expansion: F64) -> Result[Stress, String] {
+  let p = lambda * (du[0] + du[4] + du[8] - (if thin { 2.0 } else { 3.0 }) * expansion)
   let xx = p + 2.0 * mu * (du[0] - expansion)
   let yy = p + 2.0 * mu * (du[4] - expansion)
-  let zz = p + 2.0 * mu * (du[8] - expansion)
+  let zz = if thin { 0.0 } else { p + 2.0 * mu * (du[8] - expansion) }
   let xy = mu * (du[1] + du[3])
   let yz = mu * (du[5] + du[7])
   let xz = mu * (du[2] + du[6])
@@ -86,6 +86,16 @@ fn supports(m: fem.Mesh, fixed: Array[fem.Fixed]) -> Result[Unit, String] {
 
 /// Plane strain (unit thickness) or 3D. Components interleaved by vertex.
 pub fn elasticity(m: fem.Mesh, materials: Array[Material], forces: Array[F64], fixed: Array[fem.Fixed]) -> Result[Solid, String] {
+  solve_solid(m,materials,forces,fixed,false)
+}
+
+/// Thin sheet, unit thickness, sigma_zz = 0.
+pub fn plane_stress(m: fem.Mesh, materials: Array[Material], forces: Array[F64], fixed: Array[fem.Fixed]) -> Result[Solid, String] {
+  if m.dimension() != 2 { return Err("plane stress needs a 2D mesh") }
+  solve_solid(m,materials,forces,fixed,true)
+}
+
+fn solve_solid(m: fem.Mesh, materials: Array[Material], forces: Array[F64], fixed: Array[fem.Fixed], thin: Bool) -> Result[Solid, String] {
   let d = m.dimension()
   let n = d * m.vertices().len()
   let cells = m.cells()
@@ -105,14 +115,15 @@ pub fn elasticity(m: fem.Mesh, materials: Array[Material], forces: Array[F64], f
       return Err("invalid elastic material")
     }
     let mu = mat.young / (2.0 * (1.0 + nu))
-    let lambda = 2.0 * mu * nu / (1.0 - 2.0 * nu)
+    let lambda = 2.0 * mu * nu / (if thin { 1.0 - nu } else { 1.0 - 2.0 * nu })
+    let thermal = ((if thin { 2.0 } else { 3.0 }) * lambda + 2.0 * mu) * mat.free_strain
     lambdas = lambdas.push(lambda)
     mus = mus.push(mu)
     for i in 0..=d {
       let gi = e.gradients[i].to_array()
       for a in 0..<d {
         let row = d * e.nodes[i] + a
-        b[row] = b[row] + e.measure * (3.0 * lambda + 2.0 * mu) * mat.free_strain * gi[a]
+        b[row] = b[row] + e.measure * thermal * gi[a]
         for j in 0..=d {
           let gj = e.gradients[j].to_array()
           let dot = e.gradients[i].dot(e.gradients[j])
@@ -153,7 +164,7 @@ pub fn elasticity(m: fem.Mesh, materials: Array[Material], forces: Array[F64], f
         }
       }
     }
-    stress = stress.push(recover(du, lambdas[t], mus[t], materials[t].free_strain)?)
+    stress = stress.push(recover(thin, du, lambdas[t], mus[t], materials[t].free_strain)?)
   }
   Ok(Solid { displacement: displacement, stress: stress, reactions: sol.reactions, iterations: sol.iterations })
 }

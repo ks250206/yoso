@@ -1,0 +1,101 @@
+import fem
+import std.geometry as g
+import std.sparse as sp
+
+/// Local matrix in row-major order. Global DOF numbering is user-defined.
+pub struct LocalForm {
+  pub dofs: Array[Int], pub matrix: Array[F64], pub load: Array[F64],
+}
+
+/// Scatter-add element, boundary and point contributions to a global system.
+/// Local matrices may be singular. System.solve expects SPD after constraints.
+pub fn assemble_forms(ndof: Int, parts: Array[LocalForm]) -> Result[fem.System,String] {
+  if ndof < 1 || parts.len() == 0 { return Err("empty assembly") }
+  let mut rows: Array[Int] = []
+  let mut cols: Array[Int] = []
+  let mut entries: Array[F64] = []
+  let mut b = Array.filled(ndof,0.0)
+  for part in parts {
+    let n = part.dofs.len()
+    if n < 1 || part.matrix.len() != n*n || part.load.len() != n { return Err("local shape mismatch") }
+    for i in 0..<n {
+      let a = part.dofs[i]
+      if a < 0 || a >= ndof { return Err("DOF outside system") }
+      b[a] = b[a] + part.load[i]
+      if !b[a].is_finite() { return Err("non-finite assembled load") }
+      for j in 0..<n {
+        let v = part.matrix[n*i+j]
+        if !v.is_finite() { return Err("non-finite matrix entry") }
+        if v != 0.0 {
+          rows = rows.push(a)
+          cols = cols.push(part.dofs[j])
+          entries = entries.push(v)
+        }
+      }
+    }
+  }
+  Ok(fem.System { stiffness: sp.coo(ndof,ndof,rows,cols,entries)?, load: b })
+}
+
+pub struct QuadraturePoint {
+  pub point: g.Vec3, pub basis: Array[F64], pub weight: F64,
+}
+
+/// Symmetric degree-two quadrature. Weights include area or volume.
+pub fn quadrature(m: fem.Mesh, cell: Int) -> Result[Array[QuadraturePoint],String] {
+  let cells = m.cells()
+  if cell < 0 || cell >= cells.len() { return Err("invalid cell") }
+  let e = cells[cell]
+  let points = m.vertices()
+  let n = e.nodes.len()
+  let r = 1.0/(n+1).to_f64().sqrt()
+  let low = (1.0-r)/n.to_f64()
+  let mut rule: Array[QuadraturePoint] = []
+  for i in 0..<n {
+    let mut basis = Array.filled(n,low)
+    basis[i] = low + r
+    let mut x = g.vec3(0.0,0.0,0.0)
+    for j in 0..<n { x = x.add(points[e.nodes[j]].scale(basis[j])) }
+    rule = rule.push(QuadraturePoint { point: x, basis: basis, weight: e.measure/n.to_f64() })
+  }
+  Ok(rule)
+}
+
+/// Integrate a nodal P1 scalar exactly.
+pub fn integral(m: fem.Mesh, values: Array[F64]) -> Result[F64,String] {
+  if values.len() != m.vertices().len() { return Err("expected one scalar per node") }
+  let mut sum = 0.0
+  for e in m.cells() {
+    let w = e.measure / e.nodes.len().to_f64()
+    for i in e.nodes { sum += w * values[i] }
+  }
+  if !sum.is_finite() { return Err("non-finite integral") }
+  Ok(sum)
+}
+
+/// Linear interpolation inside the mesh. No extrapolation.
+pub fn probe(m: fem.Mesh, values: Array[F64], point: g.Vec3) -> Result[F64,String] {
+  let pts = m.vertices()
+  if values.len() != pts.len() || (m.dimension() == 2 && point.z != 0.0) { return Err("invalid probe") }
+  for e in m.cells() {
+    let dx = point.sub(pts[e.nodes[0]])
+    let mut first = 1.0
+    let mut v = 0.0
+    let mut ok = true
+    for i in 1..<e.nodes.len() {
+      let w = dx.dot(e.gradients[i])
+      if !(w >= -1e-12 && w <= 1.0+1e-12) {
+        ok = false
+        break
+      }
+      first -= w
+      v += w * values[e.nodes[i]]
+    }
+    if ok && first >= -1e-12 && first <= 1.0+1e-12 {
+      v += first * values[e.nodes[0]]
+      if !v.is_finite() { return Err("invalid field value") }
+      return Ok(v)
+    }
+  }
+  Err("probe outside mesh")
+}

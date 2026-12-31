@@ -1,0 +1,37 @@
+import fem
+import forms
+import std.geometry as g
+
+@test fn spring_chain() -> Result[Unit,String] {
+  let a = forms.LocalForm { dofs: [0,1], matrix: [2.0,-2.0,-2.0,2.0], load: [0.0,0.0] }
+  let b = forms.LocalForm { dofs: [1,2], matrix: [4.0,-4.0,-4.0,4.0], load: [0.0,8.0] }
+  let sys = forms.assemble_forms(3,[a,b])?
+  let sol = sys.solve([fem.fix(0,1.0)])?
+  assert (sol.values[2]-7.0).abs() < 1e-9
+  assert (sol.reactions[0]+8.0).abs() < 1e-9
+  assert forms.assemble_forms(2,[a,b]).is_err()
+  let bad = forms.LocalForm { dofs: [1,2], matrix: [1.0], load: [0.0,0.0] }
+  assert forms.assemble_forms(3,[bad]).is_err()
+  Ok(())
+}
+
+@test fn exact_quadratic() -> Result[Unit,String] {
+  let tri = fem.rectangle(1.0,1.0,2,1)?
+  let tet = fem.cuboid(1.0,1.0,1.0,2,1,1)?
+  for m in [tri,tet] {
+    let mut sum = 0.0
+    for t in 0..<m.cells().len() {
+      for q in forms.quadrature(m,t)? {
+        let x = q.point
+        sum += q.weight * (x.x*x.x + x.y*x.x)
+      }
+    }
+    assert (sum-7.0/12.0).abs() < 1e-12
+    let mut u: Array[F64] = []
+    for v in m.vertices() { u = u.push(1.0+v.x+v.y+v.z) }
+    assert (forms.integral(m,u)?-1.0-0.5*m.dimension().to_f64()).abs() < 1e-12
+    assert (forms.probe(m,u,g.vec3(0.1,0.75,0.0))?-1.85).abs() < 1e-12
+    assert forms.probe(m,u,g.vec3(2.0,0.1,0.0)).is_err()
+  }
+  Ok(())
+}

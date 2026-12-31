@@ -1,0 +1,68 @@
+import boundary as b
+import fem
+import solid
+import exchange
+import std.geometry as g
+
+@test fn closed_cuboid() -> Result[Unit,String] {
+  let m = fem.cuboid(2.0,3.0,4.0,2,1,2)?
+  let faces = b.exterior(m)?
+  assert faces.len() == 32 && m.cells().len() == 24
+  let mut volume = 0.0
+  let mut area = 0.0
+  for e in m.cells() { volume += e.measure }
+  for f in faces { area += f.measure }
+  assert (volume-24.0).abs() < 1e-10 && (area-52.0).abs() < 1e-10
+  let top = b.on_plane(m,faces,2,4.0,1e-10)?
+  let force = b.surface_load(m,top,g.vec3(1.0,0.0,0.0),2.0)?
+  let mut net = g.vec3(0.0,0.0,0.0)
+  for i in 0..<m.vertices().len() {
+    net = net.add(g.vec3(force[3*i],force[3*i+1],force[3*i+2]))
+  }
+  assert net.sub(g.vec3(6.0,0.0,-12.0)).norm() < 1e-10
+  assert b.on_plane(m,faces,0,1.0,1e-10).is_err()
+  Ok(())
+}
+
+@test fn tagged_line() -> Result[Unit,String] {
+  let text = "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n3\n8 0 0 0\n12 1 0 0\n6 0 1 0\n$EndNodes\n$Elements\n2\n1 1 2 7 3 12 8\n2 2 2 42 1 8 6 12\n$EndElements\n"
+  let model = exchange.gmsh_model(text,2)?
+  let edge = b.tagged(model.faces,7)?
+  assert edge.len() == 1 && model.regions[0] == 42
+  assert (edge[0].normal.y+1.0).abs() < 1e-10
+  assert b.tagged(model.faces,9).is_err()
+  Ok(())
+}
+
+@test fn thin_sheet() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,2,2)?
+  let sides = b.exterior(m)?
+  let top = b.on_plane(m,sides,1,1.0,0.0)?
+  let base = b.on_plane(m,sides,1,0.0,0.0)?
+  let fixed = b.prescribe(base,2,1,0.0)?.push(fem.fix(0,0.0))
+  let mat = solid.Material { young: 1000.0, poisson: 0.25, free_strain: 0.001 }
+  let force = b.surface_load(m,top,g.vec3(0.0,0.0,0.0),10.0)?
+  let u = solid.plane_stress(m,Array.filled(8,mat),force,fixed)?
+  assert (u.displacement[8].y+0.009).abs() < 1e-10
+  assert (u.displacement[8].x-0.0035).abs() < 1e-10
+  for s in u.stress { assert s.zz == 0.0 && (s.yy+10.0).abs() < 1e-9 }
+  Ok(())
+}
+
+@test fn tagged_triangle_3d() -> Result[Unit,String] {
+  let text = "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n4\n1 0 0 0\n2 1 0 0\n3 0 1 0\n4 0 0 1\n$EndNodes\n$Elements\n2\n1 2 2 12 1 3 1 2\n2 4 2 30 4 2 1 3 4\n$EndElements\n"
+  let model = exchange.gmsh_model(text,3)?
+  let base = b.tagged(model.faces,12)?
+  assert model.faces.len() == 4 && base.len() == 1
+  assert (base[0].normal.z+1.0).abs() < 1e-10 && (base[0].measure-0.5).abs() < 1e-10
+  assert b.prescribe(base,1,0,1.0)?.len() == 3
+  assert exchange.gmsh_model(text.replace("3 1 2","9 1 2"),3).is_err()
+  Ok(())
+}
+
+@test fn overlapping_cells() -> Result[Unit,String] {
+  let points = [g.vec3(0.0,0.0,0.0),g.vec3(1.0,0.0,0.0),g.vec3(0.0,1.0,0.0)]
+  let m = fem.mesh(points,[[0,1,2],[2,1,0]])?
+  assert b.exterior(m).is_err()
+  Ok(())
+}

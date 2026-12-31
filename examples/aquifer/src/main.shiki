@@ -1,0 +1,28 @@
+import yoso as y
+import std.geometry as g
+
+// Confined flow across two geologic units. x in m, head in m, K in m/s.
+fn main() -> Result[Unit,String] effects { Console } {
+  let m = y.rectangle(100.0,20.0,20,4)?
+  let edges = y.exterior(m)?
+  let left = y.on_plane(m,edges,0,0.0,1e-8)?
+  let right = y.on_plane(m,edges,0,100.0,1e-8)?
+  let mut media: Array[y.Medium] = []
+  let points = m.vertices()
+  for e in m.cells() {
+    let mut x = 0.0
+    for i in e.nodes { x += points[i].x / 3.0 }
+    let k = if x < 50.0 { 2e-4 } else { 1e-4 }
+    media = media.push(y.Medium { k: y.isotropic(k), capacity: 0.0, reaction: 0.0, source: 0.0 })
+  }
+  let out = y.prescribe(right,1,0,10.0)?
+  let head = y.steady(m,media,[y.inflow(left,1e-6)],out)?
+  let interface_head = y.probe(m,head.values,g.vec3(50.0,10.0,0.0))?
+  assert (interface_head-10.5).abs() < 1e-7
+  let mut discharge = 0.0
+  for bc in out { discharge -= head.reactions[bc.dof] }
+  assert (discharge-2e-5).abs() < 1e-11
+  println("interface head (m): " + interface_head.to_string())
+  println("outflow per depth (m2/s): " + discharge.to_string())
+  Ok(())
+}

@@ -1,0 +1,32 @@
+name: Shiki FEM tests
+on:
+  push:
+    paths: ['src/**', 'examples/**', 'shiki.toml', '.github/workflows/test.yml']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Shiki v0.14.3
+        run: |
+          cd "$RUNNER_TEMP"
+          pkg=shiki-0.14.3-x86_64-unknown-linux-gnu
+          curl --retry 3 -fsSL "https://github.com/ks250206/shiki-lang/releases/download/v0.14.3/$pkg.zip" -o shiki.zip
+          echo 'e2082277c045bcc45dc8e8f962166479e806009669a1e4b276796da3272549c4  shiki.zip' | sha256sum -c -
+          unzip -q shiki.zip
+          echo "$RUNNER_TEMP/$pkg" >> "$GITHUB_PATH"
+      - name: Verify analytical solutions and examples
+        run: |
+          shiki --version
+          shiki --frontend stage0 test --timeout-ms 180000
+          for model in aquifer beam cooling membrane pellet; do
+            (cd "examples/$model" && shiki --frontend stage0 run > "$RUNNER_TEMP/$model.out")
+            test -s "$RUNNER_TEMP/$model.out"
+          done

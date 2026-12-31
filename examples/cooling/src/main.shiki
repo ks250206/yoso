@@ -1,0 +1,31 @@
+import yoso as y
+import std.geometry as g
+
+// Cooling of a 10 mm cube by convection on every face. SI units.
+fn main() -> Result[Unit,String] effects { Console } {
+  let m = y.cuboid(0.01,0.01,0.01,3,3,3)?
+  let mat = y.Medium { k: y.isotropic(15.0), capacity: 3.6e6, reaction: 0.0, source: 0.0 }
+  let media = Array.filled(m.cells().len(),mat)
+  let surface = y.exterior(m)?
+  let ambient = 293.15
+  let h = 80.0
+  let cooling = y.convection(surface,h,ambient)
+  let mut temperature = Array.filled(m.vertices().len(),373.15)
+  let dt = 10.0
+  let center = g.vec3(0.005,0.005,0.005)
+  println("time_s,center_K,energy_above_ambient_J")
+  for step in 0..=10 {
+    let energy = mat.capacity * (y.integral(m,temperature)?-ambient*1e-6)
+    println((step.to_f64()*dt).to_string()+","+y.probe(m,temperature,center)?.to_string()+","+energy.to_string())
+    if step == 10 { break }
+    let next = y.advance(m,media,[cooling],[],temperature,dt)?.values
+    let mut loss = 0.0
+    for f in surface {
+      for i in f.nodes { loss += h * f.measure * (next[i]-ambient)/3.0 }
+    }
+    let delta = mat.capacity * (y.integral(m,temperature)?-y.integral(m,next)?)
+    assert (delta-dt*loss).abs() < 1e-7
+    temperature = next
+  }
+  Ok(())
+}

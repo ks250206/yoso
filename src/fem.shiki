@@ -199,17 +199,26 @@ pub struct Field {
   pub dissipation: Array[F64],
 }
 
-/// Solve -div(k grad u) = f. Unspecified boundaries have zero normal flux.
-pub fn conduction(m: Mesh, coefficient: Array[F64], source: Array[F64], fixed: Array[Fixed]) -> Result[Field, String] {
-  let system = assemble(m, coefficient, source)?
-  // Mark all connected components reached from a prescribed potential.
+pub fn gradient(e: Element, values: Array[F64]) -> geo.Vec3 {
+  let mut grad = geo.vec3(0.0, 0.0, 0.0)
+  for i in 1..<e.nodes.len() {
+    grad = grad.add(e.gradients[i].scale(values[e.nodes[i]] - values[e.nodes[0]]))
+  }
+  grad
+}
+
+pub fn check_anchors(system: System, fixed: Array[Fixed], anchors: Array[Int]) -> Result[Unit,String] {
   let a = system.stiffness
-  let mut reached = Array.filled(a.rows, false)
+  let mut reached = Array.filled(a.rows,false)
   let mut queue: Array[Int] = []
-  for bc in fixed {
-    if bc.dof < 0 || bc.dof >= a.rows { return Err("invalid constraint") }
-    reached[bc.dof] = true
-    queue = queue.push(bc.dof)
+  let mut seeds = anchors
+  for bc in fixed { seeds = seeds.push(bc.dof) }
+  for i in seeds {
+    if i < 0 || i >= a.rows { return Err("invalid constraint") }
+    if !reached[i] {
+      reached[i] = true
+      queue = queue.push(i)
+    }
   }
   let mut head = 0
   while head < queue.len() {
@@ -224,16 +233,20 @@ pub fn conduction(m: Mesh, coefficient: Array[F64], source: Array[F64], fixed: A
     }
   }
   if queue.len() < a.rows { return Err("unconstrained component") }
+  Ok(())
+}
+
+/// Solve -div(k grad u) = f. Unspecified boundaries have zero normal flux.
+pub fn conduction(m: Mesh, coefficient: Array[F64], source: Array[F64], fixed: Array[Fixed]) -> Result[Field, String] {
+  let system = assemble(m, coefficient, source)?
+  check_anchors(system,fixed,[])?
   let sol = system.solve(fixed)?
   let values = sol.values
   let mut flux: Array[geo.Vec3] = []
   let mut power: Array[F64] = []
   for t in 0..<m.elements.len() {
     let e = m.elements[t]
-    let mut grad = geo.vec3(0.0, 0.0, 0.0)
-    for i in 1..<e.nodes.len() {
-      grad = grad.add(e.gradients[i].scale(values[e.nodes[i]] - values[e.nodes[0]]))
-    }
+    let grad = gradient(e,values)
     let q = grad.scale(-coefficient[t])
     let density = -q.dot(grad)
     if !finite(q) || !density.is_finite() { return Err("non-finite flux or dissipation") }
@@ -263,4 +276,29 @@ pub fn rectangle(width: F64, height: F64, nx: Int, ny: Int) -> Result[Mesh, Stri
     }
   }
   mesh(points, cells)
+}
+
+/// Six conforming tetrahedra per brick along its low-to-high body diagonal.
+pub fn cuboid(width: F64, height: F64, depth: F64, nx: Int, ny: Int, nz: Int) -> Result[Mesh, String] {
+  if nx < 1 || ny < 1 || nz < 1 || !(width > 0.0 && height > 0.0 && depth > 0.0) {
+    return Err("invalid cuboid")
+  }
+  let mut points: Array[geo.Vec3] = []
+  let mut cells: Array[Array[Int]] = []
+  let row = nx+1
+  let layer = row*(ny+1)
+  for k in 0..=nz {
+    for j in 0..=ny {
+      for i in 0..=nx {
+        points = points.push(geo.vec3(width*i.to_f64()/nx.to_f64(),height*j.to_f64()/ny.to_f64(),depth*k.to_f64()/nz.to_f64()))
+        if i < nx && j < ny && k < nz {
+          let a = k*layer + j*row + i
+          let b = a + layer + row + 1
+          let ring = [a+1,a+1+row,a+row,a+row+layer,a+layer,a+layer+1,a+1]
+          for p in 0..<6 { cells = cells.push([a,ring[p],ring[p+1],b]) }
+        }
+      }
+    }
+  }
+  mesh(points,cells)
 }

@@ -1,0 +1,35 @@
+import yoso as y
+import std.geometry as g
+
+// Small deflection of a taut membrane under p(x,y)=1+x.
+// Integrate p*N_i with a degree-two rule and supply the local weak form.
+fn main() -> Result[Unit,String] effects { Console } {
+  let m = y.rectangle(1.0,1.0,12,12)?
+  let cells = m.cells()
+  let tension = 100.0
+  let mut parts: Array[y.LocalForm] = []
+  for t in 0..<cells.len() {
+    let e = cells[t]
+    let mut k: Array[F64] = []
+    let mut b = Array.filled(3,0.0)
+    for i in 0..<3 {
+      for j in 0..<3 {
+        k = k.push(tension*e.measure*e.gradients[i].dot(e.gradients[j]))
+      }
+    }
+    for q in y.quadrature(m,t)? {
+      let pressure = 1.0 + q.point.x
+      for i in 0..<3 { b[i] = b[i] + q.weight*pressure*q.basis[i] }
+    }
+    parts = parts.push(y.LocalForm { dofs: e.nodes, matrix: k, load: b })
+  }
+  let system = y.assemble_forms(m.vertices().len(),parts)?
+  let rim = y.prescribe(y.exterior(m)?,1,0,0.0)?
+  let sol = system.solve(rim)?
+  let mut reaction = 0.0
+  for bc in rim { reaction += sol.reactions[bc.dof] }
+  assert (reaction+1.5).abs() < 1e-8
+  println("center deflection (m): " + y.probe(m,sol.values,g.vec3(0.5,0.5,0.0))?.to_string())
+  println("rim reaction (N): " + reaction.to_string())
+  Ok(())
+}
