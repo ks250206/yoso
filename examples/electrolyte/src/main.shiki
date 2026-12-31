@@ -1,0 +1,21 @@
+import yoso as y
+fn main() -> Result[Unit,String] effects { Console } {
+  let m = y.rectangle(1e-7,2e-8,10,2)?
+  let n = m.vertices().len()
+  let zero = Array.filled(n,0.0)
+  let d = Array.filled(m.cells().len(),1e-10)
+  let c = Array.filled(n,0.001)
+  let p = y.Ion { charge: 1.0, diffusion: d, log_gamma: zero, rates: zero }
+  let a = y.Ion { charge: -1.0, diffusion: d, log_gamma: zero, rates: zero }
+  let mut bc: Array[y.Fixed] = []
+  for i in 0..=2 { bc = bc.push(y.fix(i*11,0.0)).push(y.fix(i*11+10,0.01)) }
+  let model = y.Electrolyte { permittivity: Array.filled(d.len(),1e-9), background: zero, voltage: bc,
+                              temperature: 300.0, sites: 0.01, ions: [p,a] }
+  let r = y.pnp_step(m,model,[c,c],1e-6,0.8,y.tolerance())?
+  for u in r.concentration { assert (y.integral(m,u)?/y.integral(m,c)?-1.0).abs() < 1e-9 }
+  println("x_nm,V,c_plus,c_minus")
+  for i in 11..=21 {
+    println((m.vertices()[i].x*1e9).to_string()+","+r.potential[i].to_string()+","+r.concentration[0][i].to_string()+","+r.concentration[1][i].to_string())
+  }
+  Ok(())
+}

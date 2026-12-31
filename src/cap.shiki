@@ -1,0 +1,53 @@
+/// Modified Cam Clay, constant elastic moduli; compression-positive p.
+/// hardening is d log(pc) / d plastic volumetric compression.
+pub struct CamClay { pub bulk: F64, pub shear: F64, pub slope: F64, pub hardening: F64 }
+pub struct CapState { pub pressure: F64, pub q: F64, pub pc: F64, pub plastic: F64 }
+
+fn yield_value(x: CapState, m: F64) -> F64 {
+  let r = x.q/m
+  r*r+x.pressure*(x.pressure-x.pc)
+}
+
+// Eliminate p and q analytically. The scalar hardening residual is monotone.
+fn correct(a: CamClay, old: CapState, p: F64, q: F64, dl: F64) -> CapState {
+  let t = a.bulk*dl
+  let mut lo = old.pc.min(2.0*p)
+  let mut hi = old.pc.max(2.0*p)
+  for _ in 0..<54 {
+    let trial = 0.5*(lo+hi)
+    let dep = dl*(2.0*p-trial)/(1.0+2.0*t)
+    if (trial/old.pc).ln() > a.hardening*dep { hi = trial } else { lo = trial }
+  }
+  let pc = 0.5*(lo+hi)
+  CapState { pressure: (p+t*pc)/(1.0+2.0*t), q: q/(1.0+6.0*dl*a.shear/(a.slope*a.slope)),
+             pc: pc, plastic: old.plastic+dl*(2.0*p-pc)/(1.0+2.0*t) }
+}
+
+/// Proportional triaxial path: dv is compression, ds is work-conjugate to q.
+pub fn cam_clay(a: CamClay, old: CapState, dv: F64, ds: F64) -> Result[CapState,String] {
+  for v in [a.bulk,a.shear,a.slope,a.hardening,old.pc] {
+    if !v.is_finite() || v <= 0.0 { return Err("invalid cap parameter") }
+  }
+  let p = old.pressure+a.bulk*dv
+  let q = old.q+3.0*a.shear*ds
+  if !old.plastic.is_finite() || !(old.pressure >= 0.0 && old.q >= 0.0 && p >= 0.0 && q >= 0.0 &&
+    yield_value(old,a.slope) <= 1e-9*old.pc*old.pc) { return Err("invalid state, tensile trial or reversed q") }
+  let trial = CapState { pressure: p, q: q, pc: old.pc, plastic: old.plastic }
+  let f = yield_value(trial,a.slope)
+  if !f.is_finite() { return Err("cap trial overflow") }
+  if f <= 0.0 { return Ok(trial) }
+  let mut lo = 0.0
+  let mut hi = 1.0/a.bulk
+  for _ in 0..<60 {
+    if yield_value(correct(a,old,p,q,hi),a.slope) <= 0.0 { break }
+    hi *= 2.0
+  }
+  for _ in 0..<60 {
+    let mid = 0.5*(lo+hi)
+    let x = correct(a,old,p,q,mid)
+    let r = yield_value(x,a.slope)
+    if x.pc > 0.0 && x.pc.is_finite() && x.plastic.is_finite() && r.abs() < 1e-12*x.pc*x.pc { return Ok(x) }
+    if r > 0.0 { lo = mid } else { hi = mid }
+  }
+  Err("cap return failed; reduce strain increment")
+}

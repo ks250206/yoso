@@ -23,3 +23,6 @@ pub import device.{Device, DeviceState, DeviceResult, device_step}
 pub import highorder.{Lagrange, lagrange}
 pub import study.{TimeControl, Trajectory, integrate_time, SampleResult, sweep_grid, FitResult, identify}
 pub import weak.{Basis, Location, weak_form, ErrorNorms, error_norms, convergence_rate}
+pub import cap.{CamClay, CapState, cam_clay}
+pub import sliding.{InterfaceLaw, Bond, SlidingResult, slide}
+pub import electrolyte.{Ion, Electrolyte, IonResult, activity_rate, pnp_step}

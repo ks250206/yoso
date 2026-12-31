@@ -1,0 +1,97 @@
+import fem
+import electrode
+import transport
+import nonlinear as nl
+
+/// SI units. log_gamma is an external nodal ln(activity coefficient).
+/// rates are integrated nodal sources in mol/s, per unit depth in 2D.
+pub struct Ion {
+  pub charge: F64, pub diffusion: Array[F64], pub log_gamma: Array[F64], pub rates: Array[F64],
+}
+pub struct Electrolyte {
+  pub permittivity: Array[F64], pub background: Array[F64], pub voltage: Array[fem.Fixed],
+  pub temperature: F64, pub sites: F64, pub ions: Array[Ion],
+}
+pub struct IonResult {
+  pub potential: Array[F64], pub concentration: Array[Array[F64]], pub iterations: Int, pub mismatch: F64,
+}
+
+/// activity is dimensionless relative to the reference at which eta and j0 are defined.
+/// Reaction Ox + n e -> Red with unit activity of Red.
+pub fn activity_rate(a: electrode.Kinetics, eta: F64, temperature: F64, activity: F64) -> Result[electrode.Rate,String] {
+  if !(activity > 0.0 && activity.is_finite() && a.electrons > 0) { return Err("invalid ion activity") }
+  let eq = 8.314462618*temperature*activity.ln()/(96485.33212*a.electrons.to_f64())
+  let law = electrode.Kinetics { exchange: a.exchange*activity.pow(a.alpha), alpha: a.alpha, electrons: a.electrons,
+                                 activation: a.activation, reference: a.reference }
+  electrode.butler_volmer(law,eta-eq,temperature)
+}
+
+fn potential(m: fem.Mesh, a: Electrolyte, x: Array[F64]) -> Result[Array[F64],String] {
+  let n = m.vertices().len()
+  let mut rho = a.background
+  for j in 0..<a.ions.len() {
+    for i in 0..<n { rho[i] = rho[i]+96485.33212*a.ions[j].charge*x[j*n+i] }
+  }
+  let mut b = Array.filled(n,0.0)
+  for e in m.cells() {
+    for i in e.nodes { b[i] = b[i]+rho[i]*e.measure/e.nodes.len().to_f64() }
+  }
+  let k = fem.assemble(m,a.permittivity,Array.filled(m.cells().len(),0.0))?.stiffness
+  let sys = fem.System { stiffness: k, load: b }
+  Ok(sys.solve(a.voltage)?.values)
+}
+
+// Use the current iterate for space charge and shared site exclusion.
+// Always advance from the same old concentrations within this time step.
+fn sweep(m: fem.Mesh, a: Electrolyte, old: Array[Array[F64]], dt: F64, x: Array[F64]) -> Result[Array[F64],String] {
+  let n = m.vertices().len()
+  let phi = potential(m,a,x)?
+  let mut excess = Array.filled(n,0.0)
+  if a.sites > 0.0 {
+    for i in 0..<n {
+      let mut total = 0.0
+      for j in 0..<a.ions.len() { total += x[j*n+i] }
+      if total >= a.sites { return Err("electrolyte site saturation") }
+      excess[i] = -(1.0-total/a.sites).ln()
+    }
+  }
+  let mut next: Array[F64] = []
+  for j in 0..<a.ions.len() {
+    let ion = a.ions[j]
+    let mut psi = ion.log_gamma
+    for i in 0..<n { psi[i] = psi[i]+excess[i]+ion.charge*96485.33212*phi[i]/(8.314462618*a.temperature) }
+    let c = transport.drift_loaded(m,ion.diffusion,old[j],psi,dt,ion.rates)?
+    for v in c { next = next.push(v) }
+  }
+  Ok(next)
+}
+
+/// Poisson–Nernst–Planck. sites = 0 disables the shared lattice correction.
+pub fn pnp_step(m: fem.Mesh, a: Electrolyte, old: Array[Array[F64]], dt: F64,
+                relaxation: F64, tol: nl.Tolerance) -> Result[IonResult,String] {
+  let n = m.vertices().len()
+  if a.ions.len() == 0 || old.len() != a.ions.len() || a.voltage.len() == 0 || a.background.len() != n ||
+     !(a.temperature > 0.0 && a.temperature.is_finite() && a.sites >= 0.0 && a.sites.is_finite()) {
+    return Err("invalid electrolyte")
+  }
+  let mut x: Array[F64] = []
+  for j in 0..<a.ions.len() {
+    let ion = a.ions[j]
+    if old[j].len() != n || ion.log_gamma.len() != n || !ion.charge.is_finite() { return Err("invalid ion") }
+    for v in old[j] { x = x.push(v) }
+  }
+  let f = fn(trial: Array[F64]) { sweep(m,a,old,dt,trial) }
+  let fp = nl.couple(x,relaxation,tol,f)?
+  // Return the unrelaxed transport solution to retain the source balance.
+  let c = sweep(m,a,old,dt,fp.values)?
+  if a.sites > 0.0 {
+    for i in 0..<n {
+      let mut total = 0.0
+      for j in 0..<a.ions.len() { total += c[j*n+i] }
+      if total >= a.sites { return Err("electrolyte site saturation") }
+    }
+  }
+  let mut out: Array[Array[F64]] = []
+  for j in 0..<a.ions.len() { out = out.push(c.slice(j*n,(j+1)*n).ok_or("ion field size")?) }
+  Ok(IonResult { potential: potential(m,a,c)?, concentration: out, iterations: fp.iterations, mismatch: fp.mismatch })
+}

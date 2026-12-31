@@ -1,0 +1,12 @@
+import yoso as y
+fn main() -> Result[Unit,String] effects { Console } {
+  let a = y.CamClay { bulk: 1000.0, shear: 400.0, slope: 1.2, hardening: 12.0 }
+  let mut s = y.CapState { pressure: 0.0, q: 0.0, pc: 10.0, plastic: 0.0 }
+  println("step,p_MPa,q_MPa,pc_MPa,plastic_compression")
+  for i in 1..=12 {
+    s = y.cam_clay(a,s,if i <= 10 { 0.004 } else { -0.002 },if i <= 10 { 0.001 } else { 0.0 })?
+    println(i.to_string()+","+s.pressure.to_string()+","+s.q.to_string()+","+s.pc.to_string()+","+s.plastic.to_string())
+  }
+  assert s.pc > 10.0
+  Ok(())
+}

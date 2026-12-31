@@ -1,0 +1,70 @@
+import std.geometry as g
+
+/// Oriented open chain. Outward normal points left along the chain.
+pub struct InterfaceLaw {
+  pub kn: F64, pub kt: F64, pub friction: F64, pub onset: F64, pub separation: F64,
+}
+pub struct Bond { pub damage: F64, pub shear: F64 }
+pub struct SlidingResult {
+  pub edge: Int, pub fraction: F64, pub gap: F64, pub bond: Bond,
+  pub force: g.Vec3, pub reactions: Array[g.Vec3],
+}
+
+/// Closest perpendicular projection in the deformed configuration.
+/// Pass the last *committed* coordinates and bond for every trial.
+pub fn slide(law: InterfaceLaw, area: F64, before: Array[g.Vec3], chain: Array[g.Vec3],
+             previous: g.Vec3, point: g.Vec3, old: Bond) -> Result[SlidingResult,String] {
+  for v in [law.kn,law.kt,law.onset,law.separation,area] {
+    if !(v > 0.0 && v.is_finite()) { return Err("invalid interface coefficient") }
+  }
+  if chain.len() < 2 || before.len() != chain.len() || law.onset >= law.separation ||
+     !(old.damage >= 0.0 && old.damage <= 1.0 && old.shear.is_finite() &&
+       law.friction >= 0.0 && law.friction.is_finite()) { return Err("invalid interface state") }
+  for v in [previous,point] {
+    if v.z != 0.0 || !v.norm().is_finite() { return Err("expected 2D slave point") }
+  }
+  let mut edge = -1
+  let mut fraction = 0.0
+  let mut gap = 0.0
+  let mut tangent = g.vec3(0.0,0.0,0.0)
+  let mut normal = tangent
+  for i in 0..<(chain.len()-1) {
+    let line = chain[i+1].sub(chain[i])
+    let length = line.norm()
+    let prior = before[i+1].sub(before[i]).norm()
+    if chain[i].z != 0.0 || chain[i+1].z != 0.0 || before[i].z != 0.0 || before[i+1].z != 0.0 ||
+       !(length > 0.0 && length.is_finite() && prior > 0.0 && prior.is_finite()) { return Err("bad master edge") }
+    let t = line.scale(1.0/length)
+    let n = g.vec3(-t.y,t.x,0.0)
+    let r = point.sub(chain[i])
+    let w = r.dot(t)/length
+    let d = r.dot(n)
+    if w >= -1e-12 && w <= 1.0+1e-12 && (edge < 0 || d.abs() < gap.abs()) {
+      edge = i
+      fraction = w.max(0.0).min(1.0)
+      gap = d
+      tangent = t
+      normal = n
+    }
+  }
+  if edge < 0 { return Err("projection outside master chain") }
+  let line = before[edge+1].sub(before[edge])
+  let slip = fraction*line.norm()-previous.sub(before[edge]).dot(line)/line.norm()
+  let pressure = law.kn*(-gap).max(0.0)
+  let limit = law.friction*pressure
+  let shear = (old.shear+law.kt*slip).max(-limit).min(limit)
+  // Bilinear mode-I softening, unloading along the degraded secant.
+  let mut damage = old.damage
+  if gap >= law.separation { damage = 1.0 }
+  else if gap > law.onset {
+    damage = damage.max(law.separation*(gap-law.onset)/(gap*(law.separation-law.onset)))
+  }
+  let traction = pressure-(1.0-damage)*law.kn*gap.max(0.0)
+  let force = normal.scale(area*traction).sub(tangent.scale(area*shear))
+  if !force.norm().is_finite() || !limit.is_finite() { return Err("interface force overflow") }
+  let mut reactions = Array.filled(chain.len(),g.vec3(0.0,0.0,0.0))
+  reactions[edge] = force.scale(fraction-1.0)
+  reactions[edge+1] = force.scale(-fraction)
+  Ok(SlidingResult { edge: edge, fraction: fraction, gap: gap, bond: Bond { damage: damage, shear: shear },
+                     force: force, reactions: reactions })
+}

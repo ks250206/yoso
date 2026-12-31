@@ -1,0 +1,18 @@
+import yoso as y
+import std.geometry as g
+fn main() -> Result[Unit,String] effects { Console } {
+  let master = [g.vec3(0.0,0.0,0.0),g.vec3(1.0,0.0,0.0),g.vec3(2.0,0.0,0.0)]
+  let law = y.InterfaceLaw { kn: 1000.0, kt: 500.0, friction: 0.3, onset: 0.01, separation: 0.05 }
+  let mut p = g.vec3(0.2,0.0,0.0)
+  let mut b = y.Bond { damage: 0.0, shear: 0.0 }
+  println("x,edge,gap,Fx,Fy,damage")
+  for q in [g.vec3(0.8,-0.02,0.0),g.vec3(1.4,-0.02,0.0),g.vec3(1.5,0.03,0.0),
+            g.vec3(1.5,0.01,0.0),g.vec3(1.5,0.06,0.0),g.vec3(1.6,-0.01,0.0)] {
+    let s = y.slide(law,1.0,master,master,p,q,b)?
+    b = s.bond
+    p = q
+    println(p.x.to_string()+","+s.edge.to_string()+","+s.gap.to_string()+","+s.force.x.to_string()+","+s.force.y.to_string()+","+b.damage.to_string())
+  }
+  assert b.damage == 1.0
+  Ok(())
+}

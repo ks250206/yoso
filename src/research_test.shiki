@@ -1,0 +1,60 @@
+import cap
+import sliding
+import electrolyte as ec
+import fem
+import forms
+import electrode
+import nonlinear as nl
+import std.geometry as g
+
+@test fn isotropic_return_and_critical_state() -> Result[Unit,String] {
+  let a = cap.CamClay { bulk: 1000.0, shear: 400.0, slope: 1.2, hardening: 12.0 }
+  let s = cap.CapState { pressure: 0.0, q: 0.0, pc: 10.0, plastic: 0.0 }
+  let h = cap.cam_clay(a,s,0.02,0.0)?
+  assert (h.pc-h.pressure).abs() < 1e-9
+  assert ((h.pc/10.0).ln()-12.0*h.plastic).abs() < 1e-10
+  let r = cap.cam_clay(a,h,-0.001,0.0)?
+  assert r.plastic == h.plastic
+  let shear = cap.cam_clay(a,s,0.005,0.01)?
+  assert (shear.q-6.0).abs() < 1e-9 && shear.plastic.abs() < 1e-9
+  assert cap.cam_clay(a,s,-0.01,0.0).is_err()
+  Ok(())
+}
+
+@test fn projection_and_irreversible_opening() -> Result[Unit,String] {
+  let master = [g.vec3(0.0,0.0,0.0),g.vec3(1.0,0.0,0.0),g.vec3(2.0,0.0,0.0)]
+  let law = sliding.InterfaceLaw { kn: 1000.0, kt: 500.0, friction: 0.3, onset: 0.01, separation: 0.05 }
+  let p = g.vec3(0.8,0.1,0.0)
+  let q = g.vec3(1.25,-0.01,0.0)
+  let b = sliding.Bond { damage: 0.0, shear: 0.0 }
+  let broken = sliding.slide(law,1.0,master,master,p,p,b)?
+  let s = sliding.slide(law,1.0,master,master,p,q,broken.bond)?
+  assert s.edge == 1 && s.bond.damage == 1.0 && s.force.x == -3.0
+  assert s.force.add(s.reactions[1]).add(s.reactions[2]).norm() < 1e-10
+  assert s.reactions[2].y == -2.5
+  Ok(())
+}
+
+@test fn pnp_source_sites_and_iteration_limit() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,1,1)?
+  let zero = Array.filled(4,0.0)
+  let one = Array.filled(4,1.0)
+  let ion = ec.Ion { charge: 1.0, diffusion: [1.0,1.0], log_gamma: zero, rates: [0.1,0.0,0.0,0.0] }
+  let a = ec.Electrolyte { permittivity: [1e8,1e8], background: zero, voltage: [fem.fix(0,0.0)],
+    temperature: 300.0, sites: 2.0, ions: [ion] }
+  let r = ec.pnp_step(m,a,[one],0.01,0.7,nl.tolerance())?
+  assert (forms.integral(m,r.concentration[0])?-1.001).abs() < 1e-10
+  assert r.potential[3] > 0.0
+  assert ec.pnp_step(m,a,[Array.filled(4,2.0)],0.01,0.7,nl.tolerance()).is_err()
+  let short = nl.Tolerance { absolute: 1e-12, relative: 0.0, limit: 1 }
+  assert ec.pnp_step(m,a,[one],0.01,0.7,short).is_err()
+  Ok(())
+}
+
+@test fn nernst_equilibrium() -> Result[Unit,String] {
+  let a = electrode.Kinetics { exchange: 1.0, alpha: 0.4, electrons: 1, activation: 0.0, reference: 300.0 }
+  let eq = 8.314462618*300.0*2.0.ln()/96485.33212
+  assert ec.activity_rate(a,eq,300.0,2.0)?.current.abs() < 1e-12
+  assert (ec.activity_rate(a,0.0,300.0,2.0)?.current+1.0).abs() < 1e-10
+  Ok(())
+}
