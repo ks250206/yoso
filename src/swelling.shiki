@@ -1,0 +1,67 @@
+import mechanics as mech
+import nonlinear as nl
+import rheology as r
+import solid
+import transport
+
+/// Isothermal dilute species, prescribed electric potential and blocking boundaries.
+/// omega in m³/mol; isotropic chemical strain = omega*(c-c_ref)/3.
+pub struct Swelling {
+  pub load: mech.LoadStep, pub diffusivity: Array[F64], pub potential: Array[F64],
+  pub omega: F64, pub reference_c: F64, pub charge: F64, pub temperature: F64,
+}
+
+pub struct ChemoMechanical {
+  pub mechanics: mech.Mechanics, pub concentration: Array[F64], pub feedback: nl.Coupled,
+}
+
+// Always start from the accepted t_n state, even on the last outer sweep.
+fn sweep(problem: Swelling, old: mech.MechanicalState, c0: Array[F64], trial: Array[F64],
+         tol: nl.Tolerance) -> Result[(mech.Mechanics,Array[F64]),String] {
+  let step = problem.load
+  let m = step.domain
+  let cells = m.cells()
+  let mut materials: Array[r.Alloy] = []
+  for t in 0..<cells.len() {
+    let mat = step.materials[t]
+    let mut c = 0.0
+    for i in cells[t].nodes { c += trial[i]/cells[t].nodes.len().to_f64() }
+    let beta = problem.omega*(c-problem.reference_c)/3.0
+    let elastic = solid.Material { young: mat.elastic.young, poisson: mat.elastic.poisson,
+                                   free_strain: mat.elastic.free_strain+beta }
+    materials = materials.push(r.Alloy { elastic: elastic, yield_stress: mat.yield_stress, hardening: mat.hardening,
+                                         rate: mat.rate, reference: mat.reference, exponent: mat.exponent })
+  }
+  let load = mech.LoadStep { domain: m, materials: materials, forces: step.forces,
+                             fixed: step.fixed, stops: step.stops, dt: step.dt }
+  let body = mech.mechanical_step(load,old,tol)?
+  let stress = transport.mean_stress(m,body.solid.stress)?
+  let mut psi: Array[F64] = []
+  for i in 0..<c0.len() {
+    let energy = problem.charge*96485.33212*problem.potential[i]-problem.omega*stress[i]
+    psi = psi.push(energy/(8.314462618*problem.temperature))
+  }
+  let updated = transport.drift_step(m,problem.diffusivity,c0,psi,step.dt)?
+  Ok((body,updated))
+}
+
+fn feedback(problem: Swelling, old: mech.MechanicalState, c0: Array[F64], trial: Array[F64],
+            tol: nl.Tolerance) -> Result[Array[F64],String] {
+  let (_,updated) = sweep(problem,old,c0,trial,tol)?
+  Ok(updated)
+}
+
+pub fn swelling_step(problem: Swelling, old: mech.MechanicalState, c0: Array[F64], relaxation: F64,
+                     force_tol: nl.Tolerance, concentration_tol: nl.Tolerance) -> Result[ChemoMechanical,String] {
+  let m = problem.load.domain
+  if c0.len() != m.vertices().len() || problem.potential.len() != c0.len() ||
+     problem.load.materials.len() != m.cells().len() || problem.diffusivity.len() != m.cells().len() ||
+     !(problem.temperature > 0.0 && problem.temperature.is_finite() && problem.omega.is_finite() &&
+       problem.reference_c >= 0.0 && problem.reference_c.is_finite() && problem.charge.is_finite()) {
+    return Err("invalid chemical input")
+  }
+  let update = fn(x: Array[F64]) { feedback(problem,old,c0,x,force_tol) }
+  let fp = nl.couple(c0,relaxation,concentration_tol,update)?
+  let (body,c) = sweep(problem,old,c0,fp.values,force_tol)?
+  Ok(ChemoMechanical { mechanics: body, concentration: c, feedback: fp })
+}

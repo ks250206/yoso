@@ -122,8 +122,14 @@ pub fn assemble_diffusion(m: fem.Mesh, media: Array[Medium], sides: Array[Exchan
   Ok(sys)
 }
 
-fn solve(m: fem.Mesh, media: Array[Medium], sides: Array[Exchange], fixed: Array[fem.Fixed], old: Array[F64], inv_dt: F64) -> Result[fem.Field,String] {
-  let (sys,anchors) = build(m,media,sides,old,inv_dt)?
+fn solve(m: fem.Mesh, media: Array[Medium], sides: Array[Exchange], fixed: Array[fem.Fixed], old: Array[F64], inv_dt: F64, nodal: Array[F64]) -> Result[fem.Field,String] {
+  let (base,anchors) = build(m,media,sides,old,inv_dt)?
+  let mut load = base.load
+  if nodal.len() > 0 {
+    if nodal.len() != load.len() { return Err("invalid nodal load length") }
+    for i in 0..<load.len() { load[i] = load[i] + nodal[i] }
+  }
+  let sys = fem.System { stiffness: base.stiffness, load: load }
   fem.check_anchors(sys,fixed,anchors)?
   let sol = sys.solve(fixed)?
   let cells = m.cells()
@@ -142,7 +148,7 @@ fn solve(m: fem.Mesh, media: Array[Medium], sides: Array[Exchange], fixed: Array
 }
 
 pub fn steady(m: fem.Mesh, media: Array[Medium], sides: Array[Exchange], fixed: Array[fem.Fixed]) -> Result[fem.Field,String] {
-  solve(m,media,sides,fixed,[],0.0)
+  solve(m,media,sides,fixed,[],0.0,[])
 }
 
 /// Backward Euler with consistent mass. Supply coefficients and loads at t+dt.
@@ -153,5 +159,11 @@ pub fn advance(m: fem.Mesh, media: Array[Medium], sides: Array[Exchange], fixed:
   for v in old {
     if !v.is_finite() { return Err("non-finite previous value") }
   }
-  solve(m,media,sides,fixed,old,1.0/dt)
+  solve(m,media,sides,fixed,old,1.0/dt,[])
+}
+
+
+/// Additional integrated nodal loads, e.g. electrode surface heat in W.
+pub fn steady_loaded(m: fem.Mesh, media: Array[Medium], sides: Array[Exchange], fixed: Array[fem.Fixed], nodal: Array[F64]) -> Result[fem.Field,String] {
+  solve(m,media,sides,fixed,[],0.0,nodal)
 }

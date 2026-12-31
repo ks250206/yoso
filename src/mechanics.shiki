@@ -1,0 +1,161 @@
+import fem
+import solid
+import rheology as r
+import nonlinear as nl
+import forms
+import boundary
+import std.geometry as g
+
+/// Allowed side: normal dot (X+u) <= offset. Unit normal, stiffness in Pa/m.
+pub struct Stop {
+  pub faces: Array[boundary.Facet], pub normal: g.Vec3,
+  pub offset: F64, pub penalty: F64,
+}
+
+pub struct LoadStep {
+  pub domain: fem.Mesh, pub materials: Array[r.Alloy], pub forces: Array[F64],
+  pub fixed: Array[fem.Fixed], pub stops: Array[Stop], pub dt: F64,
+}
+
+pub struct MechanicalState {
+  pub u: Array[F64], pub history: Array[r.History],
+}
+
+pub struct Mechanics {
+  pub state: MechanicalState, pub solid: solid.Solid,
+  pub contact_forces: Array[F64], pub penetration: F64, pub residual: F64,
+}
+
+pub fn unloaded(m: fem.Mesh) -> MechanicalState {
+  MechanicalState { u: Array.filled(m.dimension()*m.vertices().len(),0.0),
+                    history: Array.filled(m.cells().len(),r.virgin()) }
+}
+
+// Columns of the symmetric gradient in the orthonormal Mandel basis.
+fn columns(e: fem.Element, d: Int) -> Array[Array[F64]] {
+  let mut b: Array[Array[F64]] = []
+  let s = 1.0 / 2.0.sqrt()
+  for v in e.gradients {
+    b = b.push([v.x,0.0,0.0,s*v.y,0.0,s*v.z])
+    b = b.push([0.0,v.y,0.0,s*v.x,s*v.z,0.0])
+    if d == 3 { b = b.push([0.0,0.0,v.z,0.0,s*v.y,s*v.x]) }
+  }
+  b
+}
+
+fn local(e: fem.Element, d: Int, a: r.Alloy, old: r.History, x: Array[F64], dt: F64) -> Result[(forms.LocalForm,r.Response),String] {
+  let b = columns(e,d)
+  let n = b.len()
+  let mut dofs: Array[Int] = []
+  for i in e.nodes {
+    for j in 0..<d { dofs = dofs.push(d*i+j) }
+  }
+  let mut strain = Array.filled(6,0.0)
+  for i in 0..<n {
+    let u = x[dofs[i]]-x[dofs[i%d]]
+    for j in 0..<6 { strain[j] = strain[j] + b[i][j]*u }
+  }
+  let reply = r.update_material(a,old,strain,dt)?
+  let mut k = Array.filled(n*n,0.0)
+  let mut f = Array.filled(n,0.0)
+  for i in 0..<n {
+    let mut db = Array.filled(6,0.0)
+    for h in 0..<6 {
+      f[i] = f[i] - e.measure*b[i][h]*reply.mandel[h]
+      for l in 0..<6 {
+        db[h] = db[h] + reply.tangent[6*h+l]*b[i][l]
+      }
+    }
+    for j in i..<n {
+      let mut v = 0.0
+      for h in 0..<6 { v += b[j][h]*db[h] }
+      k[i*n+j] = e.measure*v
+      k[j*n+i] = e.measure*v
+    }
+  }
+  Ok((forms.LocalForm { dofs: dofs, matrix: k, load: f },reply))
+}
+
+struct Evaluation {
+  system: fem.System, history: Array[r.History], stress: Array[solid.Stress],
+  contact: Array[F64], penetration: F64,
+}
+
+fn evaluate(step: LoadStep, old: MechanicalState, x: Array[F64]) -> Result[Evaluation,String] {
+  let d = step.domain.dimension()
+  let cells = step.domain.cells()
+  let pts = step.domain.vertices()
+  let mut parts: Array[forms.LocalForm] = []
+  let mut stress: Array[solid.Stress] = []
+  let mut history: Array[r.History] = []
+  for t in 0..<cells.len() {
+    let (form,response) = local(cells[t],d,step.materials[t],old.history[t],x,step.dt)?
+    parts = parts.push(form)
+    stress = stress.push(response.stress)
+    history = history.push(response.history)
+  }
+  let mut contact = Array.filled(x.len(),0.0)
+  let mut penetration = 0.0
+  for stop in step.stops {
+    let normal = stop.normal.to_array()
+    for face in stop.faces {
+      let weight = face.measure/d.to_f64()
+      for i in face.nodes {
+        let mut over = stop.normal.dot(pts[i])-stop.offset
+        for j in 0..<d { over += normal[j]*x[d*i+j] }
+        if over <= 0.0 { continue }
+        penetration = penetration.max(over)
+        let k = weight * stop.penalty
+        let mut ids: Array[Int] = []
+        let mut matrix: Array[F64] = []
+        let mut force: Array[F64] = []
+        for j in 0..<d {
+          ids = ids.push(d*i+j)
+          let load = -k*over*normal[j]
+          force = force.push(load)
+          contact[d*i+j] = contact[d*i+j]+load
+          for h in 0..<d { matrix = matrix.push(k*(normal[j]*normal[h])) }
+        }
+        parts = parts.push(forms.LocalForm { dofs: ids, matrix: matrix, load: force })
+      }
+    }
+  }
+  let base = forms.assemble_forms(x.len(),parts)?
+  let mut load = base.load
+  for i in 0..<x.len() { load[i] = load[i]+step.forces[i] }
+  let system = fem.System { stiffness: base.stiffness, load: load }
+  Ok(Evaluation { system: system, history: history, stress: stress, contact: contact, penetration: penetration })
+}
+
+fn tangent(step: LoadStep, old: MechanicalState, x: Array[F64]) -> Result[fem.System,String] {
+  let eval = evaluate(step,old,x)?
+  Ok(eval.system)
+}
+
+/// Total-load step in plane strain or 3D. Only the converged history is returned.
+pub fn mechanical_step(step: LoadStep, old: MechanicalState, tol: nl.Tolerance) -> Result[Mechanics,String] {
+  let m = step.domain
+  let d = m.dimension()
+  let n = d*m.vertices().len()
+  if step.materials.len() != m.cells().len() || old.history.len() != m.cells().len() ||
+     step.forces.len() != n || old.u.len() != n { return Err("mechanical state size mismatch") }
+  solid.supports(m,step.fixed)?
+  for stop in step.stops {
+    if !(stop.faces.len() > 0 && stop.offset.is_finite() && stop.penalty > 0.0 && stop.penalty.is_finite() &&
+         (stop.normal.norm()-1.0).abs() < 1e-10) || (d == 2 && stop.normal.z != 0.0) {
+      return Err("invalid rigid plane")
+    }
+    for face in stop.faces { boundary.check_face(m,face)? }
+  }
+  let linearize = fn(x: Array[F64]) { tangent(step,old,x) }
+  let root = nl.newton(old.u,step.fixed,tol,linearize)?
+  let done = evaluate(step,old,root.values)?
+  let mut displacement: Array[g.Vec3] = []
+  for i in 0..<m.vertices().len() {
+    let z = if d == 3 { root.values[d*i+2] } else { 0.0 }
+    displacement = displacement.push(g.vec3(root.values[d*i],root.values[d*i+1],z))
+  }
+  let state = MechanicalState { u: root.values, history: done.history }
+  let body = solid.Solid { displacement: displacement, stress: done.stress, reactions: root.reactions, iterations: root.iterations }
+  Ok(Mechanics { state: state, solid: body, contact_forces: done.contact, penetration: done.penetration, residual: root.residual })
+}

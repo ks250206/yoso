@@ -10,13 +10,16 @@
 <p class="tag">SHIKI v0.14.3　 /　 有限要素法　 /　 実践ガイド</p>
 <h1>Shiki で始める有限要素解析</h1>
 <p>yoso（要素）は三角形と四面体を使う純 Shiki の FEM ライブラリです。メッシュの準備、境界条件、方程式の組み立て、結果の評価を複数の物理モデルで共有できます。</p>
-<div class="start"><a href="guide.html">汎用 API ガイド →</a><a href="#pellet">ペレットの解析結果 ↓</a></div>
+<div class="start"><a href="guide.html">汎用 API ガイド →</a><a href="nonlinear.html">非線形 FEM・双方向連成 →</a><a href="#pellet">ペレットの解析結果 ↓</a></div>
 <h2 id="examples">例題を選ぶ</h2>
 <p>各リンクから実行可能なソースに移動できます。<a href="https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3">Shiki v0.14.3</a> をインストールし、下の cooling を例題名に置き換えてください。</p>
 <pre>git clone https://github.com/ks250206/yoso
 cd yoso/examples/cooling
 shiki --frontend stage0 run</pre>
 <table><thead><tr><th>例題</th><th>モデル</th><th>確認する量</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/press/src/main.shiki">press</a></td><td>弾塑性・クリープ・接触</td><td>保持中の圧力低下</td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/polarization/src/main.shiki">polarization</a></td><td>電極反応と電気・熱連成</td><td>電流と発熱</td></tr>
+<tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/swelling/src/main.shiki">swelling</a></td><td>濃度膨張と応力駆動輸送</td><td>濃度と物質収支</td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/cooling/src/main.shiki">cooling</a></td><td>立方体の対流冷却</td><td>中心温度と熱収支</td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/aquifer/src/main.shiki">aquifer</a></td><td>二層地盤の地下水流</td><td>水頭と流出量</td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/beam/src/main.shiki">beam</a></td><td>片持ち板の平面応力</td><td>先端変位と支持反力</td></tr>
@@ -89,7 +92,7 @@ fn sample() -&gt; Result[y.Pellet, String] {
 <li><b>電気 → 熱</b>　J = −σ∇V、Q = σ|∇V|² を要素ごとに計算し、Q を熱源として定常熱伝導を解きます。底面を接地・恒温、上面中央を定電位とし、他の電気境界は絶縁、底面以外は断熱です。</li>
 <li><b>電気・力学 → 輸送</b>　ψ = (zFV − Ωσₘ)/(RT)、流束 −D(∇c + c∇ψ)。z = 1、Ω = 1.3×10⁻⁵ m³/mol、T = 298.15 K。初期値 1000 mol/m³、全周遮断で 3600 秒を後退 Euler 法で一歩進めます。w = c exp(ψ) に変数変換し、集中質量と要素内平均係数を使います。時間刻みを半減して結果を比較してください。</li>
 </ol>
-<aside>一方向連成です。電気と輸送は界面をまたぐ連続場で、個別の電極反応や空間電荷は含みません。濃度による伝導率の変化、接触の開閉、圧密の局所塑性、Li の降伏・クリープ、有限変形は扱いません。</aside>
+<aside>この pellet 例は一方向連成です。電気と輸送は界面をまたぐ連続場で、個別の電極反応や空間電荷は含みません。濃度による伝導率の変化、接触の開閉、圧密の局所塑性、Li の降伏・クリープ、有限変形はこの例に含みません。<a href="nonlinear.html">接触・電極反応・双方向連成の例はこちら</a>。</aside>
 <h2 id="api">03　自分のメッシュを解く</h2>
 <p>プロジェクトの隣に yoso を clone し、shiki.toml の [dependencies] に <code>yoso = { path = "../yoso" }</code> を追加します。すべての API は <code>import yoso as y</code> で利用できます。</p>
 <pre>import yoso as y
@@ -124,6 +127,6 @@ fn solve(text: String) -&gt; Result[y.Field, String] {
 </dl>
 <h3>解法と検証</h3>
 <p>CSR 疎行列を組み立て、既知自由度の行と列を消去します。96 自由度以下は Cholesky 分解、それを超える場合は Jacobi 前処理付き共役勾配法（相対許容誤差 10⁻¹⁰、反復上限は自由度の 4 倍）です。極端な材料比や扁平要素では条件が悪化します。剛体運動や材料値を見直し、節点反力と外力の釣り合いも確認してください。</p>
-<footer><a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト ↗</a>　 ·　 yoso 0.2.0　 ·　 MIT</footer>
+<footer><a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト ↗</a>　 ·　 yoso 0.3.0　 ·　 MIT</footer>
 </main>
 </html>

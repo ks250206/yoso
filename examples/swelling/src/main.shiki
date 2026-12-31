@@ -1,0 +1,35 @@
+import yoso as y
+
+// Confined film, blocking ion boundaries, externally imposed potential.
+// The reference concentration and partial molar volume are SI quantities.
+fn main() -> Result[Unit,String] effects { Console } {
+  let m = y.rectangle(1e-4,2e-5,4,1)?
+  let n = m.vertices().len()
+  let faces = y.exterior(m)?
+  let mut fixed = y.prescribe(faces,2,1,0.0)?
+  for side in [0.0,1e-4] {
+    let ends = y.on_plane(m,faces,0,side,1e-12)?
+    for bc in y.prescribe(ends,2,0,0.0)? { fixed = fixed.push(bc) }
+  }
+  let elastic = y.Material { young: 30e9, poisson: 0.25, free_strain: 0.0 }
+  let mat = y.Alloy { elastic: elastic, yield_stress: 1e8, hardening: 1e9,
+                      reference: 1e8, rate: 0.0, exponent: 1.0 }
+  let load = y.LoadStep { domain: m, materials: Array.filled(m.cells().len(),mat),
+                          forces: Array.filled(2*n,0.0), fixed: fixed, stops: [], dt: 600.0 }
+  let mut v: Array[F64] = []
+  for x in m.vertices() { v = v.push(0.01*x.x/1e-4) }
+  let model = y.Swelling { load: load, diffusivity: Array.filled(m.cells().len(),1e-12), potential: v,
+                           omega: 1.3e-5, reference_c: 1000.0, charge: 1.0, temperature: 298.15 }
+  let mut old = y.unloaded(m)
+  let mut c = Array.filled(n,1000.0)
+  let mass = y.integral(m,c)?
+  println("time_s,left_mol_m3,right_mol_m3,first_mean_Pa,sweeps")
+  for i in 1..=4 {
+    let result = y.swelling_step(model,old,c,0.8,y.tolerance(),y.tolerance())?
+    old = result.mechanics.state
+    c = result.concentration
+    assert (y.integral(m,c)?/mass-1.0).abs() < 1e-8
+    println((600*i).to_string()+","+c[0].to_string()+","+c[4].to_string()+","+result.mechanics.solid.stress[0].mean.to_string()+","+result.feedback.iterations.to_string())
+  }
+  Ok(())
+}

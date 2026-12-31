@@ -34,7 +34,7 @@ fn recover(thin: Bool, du: Array[F64], lambda: F64, mu: F64, expansion: F64) -> 
 }
 
 /// Each disconnected body must suppress every rigid translation and rotation.
-fn supports(m: fem.Mesh, fixed: Array[fem.Fixed]) -> Result[Unit, String] {
+pub fn supports(m: fem.Mesh, fixed: Array[fem.Fixed]) -> Result[Unit, String] {
   let d = m.dimension()
   let points = m.vertices()
   let mut parent: Array[Int] = []

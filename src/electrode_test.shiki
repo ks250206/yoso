@@ -1,0 +1,81 @@
+import coupling as cp
+import diffusion as p
+import electrode as el
+import nonlinear as nl
+import fem
+import boundary as b
+
+fn law() -> el.Kinetics {
+  el.Kinetics { exchange: 2.0, alpha: 0.5, electrons: 1, activation: 10000.0, reference: 300.0 }
+}
+
+@test fn kinetics_derivative() -> Result[Unit,String] {
+  let z = el.butler_volmer(law(),0.0,300.0)?
+  assert z.current == 0.0 && z.heat == 0.0
+  let a = el.butler_volmer(law(),0.04,300.0)?
+  let c = el.butler_volmer(law(),-0.04,300.0)?
+  assert (a.current+c.current).abs() < 1e-10 && c.heat > 0.0
+  let hi = el.butler_volmer(law(),0.0400001,300.0)?
+  let lo = el.butler_volmer(law(),0.0399999,300.0)?
+  assert ((hi.current-lo.current)/2e-7-a.slope).abs() < 1e-6
+  assert el.butler_volmer(law(),0.04,0.0).is_err()
+  assert el.butler_volmer(law(),1000.0,300.0).is_err()
+  Ok(())
+}
+
+@test fn nonlinear_slab() -> Result[Unit,String] {
+  let m = fem.rectangle(0.01,0.02,4,2)?
+  let edges = b.exterior(m)?
+  let left = b.on_plane(m,edges,0,0.0,1e-10)?
+  let right = b.on_plane(m,edges,0,0.01,1e-10)?
+  let j = el.butler_volmer(law(),0.04,300.0)?.current
+  let voltage = 0.08+j*0.01
+  let a = el.Electrode { faces: left, law: law(), metal: voltage, equilibrium: 0.0 }
+  let c = el.Electrode { faces: right, law: law(), metal: 0.0, equilibrium: 0.0 }
+  let u = el.electrode_solve(m,Array.filled(16,1.0),Array.filled(15,300.0),[a,c],[],Array.filled(15,0.0),nl.tolerance())?
+  assert u.field.iterations > 0 && (u.currents[0]-j*0.02).abs() < 1e-8
+  assert (u.currents[0]+u.currents[1]).abs() < 1e-8
+  let mut heat = 0.0
+  for q in u.interface_heat { heat += q }
+  for q in u.field.dissipation { heat += q*0.0002/16.0 }
+  assert (heat-voltage*u.currents[0]).abs() < 1e-8
+  Ok(())
+}
+
+@test fn thermal_feedback() -> Result[Unit,String] {
+  let m = fem.rectangle(0.01,0.02,2,1)?
+  let left = b.on_plane(m,b.exterior(m)?,0,0.0,1e-10)?
+  let right = b.on_plane(m,b.exterior(m)?,0,0.01,1e-10)?
+  let e = el.Electrode { faces: left, law: law(), metal: 0.2, equilibrium: 0.0 }
+  let ground = b.prescribe(right,1,0,0.0)?
+  let initial = Array.filled(6,300.0)
+  let zero = Array.filled(6,0.0)
+  let mat = cp.Conductor { sigma: 1.0, reference: 300.0, activation: 20000.0, thermal: 1.0 }
+  let cell = cp.CellProblem { domain: m, materials: Array.filled(4,mat), electrodes: [e], voltage: ground,
+                              cooling: [p.convection(right,2.0,300.0)], temperature: [] }
+  let tol = nl.Tolerance { absolute: 1e-8, relative: 0.0, limit: 60 }
+  let cold = el.electrode_solve(m,Array.filled(4,1.0),initial,[e],ground,zero,nl.tolerance())?
+  let coupled = cp.electrothermal(cell,zero,initial,0.8,nl.tolerance(),tol)?
+  assert coupled.electric.currents[0] > cold.currents[0]
+  assert coupled.feedback.iterations > 1 && coupled.feedback.mismatch <= 1e-8
+  let t = coupled.heat.values
+  let removed = 0.02*2.0*((t[2]+t[5])/2.0-300.0)
+  assert (removed-0.2*coupled.electric.currents[0]).abs() < 1e-8
+  Ok(())
+}
+
+@test fn sparse_electrode_current() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,12,8)?
+  let sides = b.exterior(m)?
+  let left = b.on_plane(m,sides,0,0.0,1e-10)?
+  let right = b.on_plane(m,sides,0,1.0,1e-10)?
+  let j = el.butler_volmer(law(),0.01,300.0)?.current
+  let e = el.Electrode { faces: left, law: law(), metal: 0.01+j/100.0, equilibrium: 0.0 }
+  let fixed = b.prescribe(right,1,0,0.0)?
+  let u = el.electrode_solve(m,Array.filled(192,100.0),Array.filled(117,300.0),[e],fixed,Array.filled(117,0.0),nl.tolerance())?
+  assert (u.currents[0]-j).abs() < 1e-7
+  let mut reaction = 0.0
+  for bc in fixed { reaction += u.field.reactions[bc.dof] }
+  assert (reaction+j).abs() < 1e-7
+  Ok(())
+}

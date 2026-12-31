@@ -1,0 +1,28 @@
+import nonlinear as nl
+import fem
+import forms
+
+fn cubic(x: Array[F64]) -> Result[fem.System,String] {
+  let a = x[0]
+  let local = forms.LocalForm { dofs: [0], matrix: [3.0*a*a], load: [1.0-a*a*a] }
+  forms.assemble_forms(1,[local])
+}
+
+@test fn damped_cubic() -> Result[Unit,String] {
+  let root = nl.newton([0.1],[],nl.tolerance(),cubic)?
+  assert root.backtracks > 0 && (root.values[0]-1.0).abs() < 1e-8
+  let short = nl.Tolerance { absolute: 1e-10, relative: 0.0, limit: 1 }
+  assert nl.newton([0.1],[],short,cubic).is_err()
+  let fixed = nl.newton([0.0],[fem.fix(0,2.0)],short,cubic)?
+  assert fixed.reactions[0] == 7.0
+  Ok(())
+}
+
+@test fn relaxation_checks_raw_mismatch() -> Result[Unit,String] {
+  let offset = 6.0
+  let sweep = fn(x: Array[F64]) { Ok([offset-2.0*x[0]]) }
+  let z = nl.couple([0.0],0.5,nl.tolerance(),sweep)?
+  assert (z.values[0]-2.0).abs() < 1e-7
+  assert nl.couple([0.0],1e-14,nl.tolerance(),sweep).is_err()
+  Ok(())
+}

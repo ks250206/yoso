@@ -1,0 +1,32 @@
+import fem
+import solid
+import boundary as b
+import mechanics as mech
+import nonlinear as nl
+import rheology as r
+import swelling as sw
+import transport
+import forms
+
+@test fn stress_redistributes_ions_without_mass_loss() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,0.5,2,1)?
+  let rim = b.exterior(m)?
+  let mut fixed = b.prescribe(rim,2,0,0.0)?
+  for bc in b.prescribe(rim,2,1,0.0)? { fixed = fixed.push(bc) }
+  let e = solid.Material { young: 30e9, poisson: 0.25, free_strain: 0.0 }
+  let a = r.Alloy { elastic: e, yield_stress: 1e9, hardening: 0.0, rate: 0.0, reference: 1e9, exponent: 1.0 }
+  let step = mech.LoadStep { domain: m, materials: Array.filled(4,a), forces: Array.filled(12,0.0), fixed: fixed, stops: [], dt: 0.2 }
+  let model = sw.Swelling { load: step, diffusivity: Array.filled(4,1.0), potential: Array.filled(6,0.0),
+                             omega: 1.3e-5, reference_c: 1000.0, charge: 1.0, temperature: 300.0 }
+  let initial = [1100.0,1000.0,900.0,1100.0,1000.0,900.0]
+  let free = transport.drift_step(m,model.diffusivity,initial,model.potential,step.dt)?
+  let body = mech.unloaded(m)
+  let result = sw.swelling_step(model,body,initial,0.8,nl.tolerance(),nl.tolerance())?
+  let c = result.concentration
+  assert result.feedback.iterations > 1 && result.mechanics.solid.stress[0].mean < 0.0
+  assert (forms.integral(m,c)?-forms.integral(m,initial)?).abs() < 1e-8
+  assert c[0] < free[0] && c[2] > free[2]
+  let short = nl.Tolerance { absolute: 1e-10, relative: 0.0, limit: 1 }
+  assert sw.swelling_step(model,body,initial,0.8,nl.tolerance(),short).is_err()
+  Ok(())
+}

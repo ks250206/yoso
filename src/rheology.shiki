@@ -1,0 +1,137 @@
+import solid
+
+/// J2 yield with linear isotropic hardening and Norton creep.
+/// rate is the equivalent creep rate at reference stress, in 1/s.
+pub struct Alloy {
+  pub elastic: solid.Material, pub yield_stress: F64, pub hardening: F64,
+  pub reference: F64, pub rate: F64, pub exponent: F64,
+}
+
+/// Mandel components [xx, yy, zz, sqrt(2) xy, sqrt(2) yz, sqrt(2) xz].
+pub struct History {
+  pub plastic: Array[F64], pub creep: Array[F64],
+  pub equivalent_plastic: F64, pub equivalent_creep: F64,
+}
+
+pub fn virgin() -> History {
+  History { plastic: Array.filled(6,0.0), creep: Array.filled(6,0.0),
+            equivalent_plastic: 0.0, equivalent_creep: 0.0 }
+}
+
+pub struct Response {
+  pub stress: solid.Stress, pub history: History,
+  pub mandel: Array[F64], pub tangent: Array[F64],
+}
+
+fn check_history(v: Array[F64]) -> Bool {
+  if v.len() != 6 { return false }
+  let mut scale = 0.0
+  for x in v {
+    if !x.is_finite() { return false }
+    scale = scale.max(x.abs())
+  }
+  (v[0]+v[1]+v[2]).abs() <= 1e-11*(1.0+scale)
+}
+
+fn creep_increment(a: Alloy, dt: F64, q: F64) -> F64 {
+  if a.rate == 0.0 || q == 0.0 { return 0.0 }
+  dt*a.rate*(q/a.reference).pow(a.exponent)
+}
+
+// Return updated equivalent stress, plastic multiplier, creep increment and
+// dq/dq_trial. Both mechanisms flow along the final deviatoric direction.
+fn radial(a: Alloy, dt: F64, qtr: F64, y: F64, three_mu: F64) -> Result[(F64,F64,F64,F64),String] {
+  let mut q = qtr
+  let mut dp = 0.0
+  let mut active = false
+  let h = a.hardening
+  if qtr > y && y + three_mu*creep_increment(a,dt,y) < qtr {
+    active = true
+    let mut lo = 0.0
+    let mut hi = (qtr-y)/(three_mu+h)
+    if a.rate > 0.0 {
+      for _ in 0..<64 {
+        let mid = 0.5*(lo+hi)
+        let s = y+h*mid
+        if s+three_mu*(mid+creep_increment(a,dt,s)) > qtr { hi = mid } else { lo = mid }
+      }
+    }
+    dp = hi
+    q = y+h*dp
+  } else if a.rate > 0.0 && qtr > 0.0 {
+    let mut lo = 0.0
+    let mut hi = qtr
+    for _ in 0..<80 {
+      let mid = 0.5*(lo+hi)
+      if mid+three_mu*creep_increment(a,dt,mid) > qtr { hi = mid } else { lo = mid }
+    }
+    q = 0.5*(lo+hi)
+  }
+  let dc = creep_increment(a,dt,q)
+  if !dc.is_finite() || !q.is_finite() || (q+three_mu*(dp+dc)-qtr).abs() > 1e-10*qtr {
+    return Err("local return mapping failed; reduce step or check material units")
+  }
+  let slope = if q > 0.0 { a.exponent*dc/q } else if a.exponent == 1.0 { dt*a.rate/a.reference } else { 0.0 }
+  let c = 1.0+three_mu*slope
+  let deriv = if active { h/(three_mu+h*c) } else { 1.0/c }
+  Ok((q,dp,dc,deriv))
+}
+
+/// Small-strain implicit material update. Input is total strain, not an increment.
+pub fn update_material(a: Alloy, old: History, strain: Array[F64], dt: F64) -> Result[Response,String] {
+  let mat = a.elastic
+  let nu = mat.poisson
+  if !(dt > 0.0 && dt.is_finite() && mat.young > 0.0 && mat.young.is_finite() &&
+       nu > -1.0 && nu < 0.5 && mat.free_strain.is_finite() && a.yield_stress > 0.0 &&
+       a.yield_stress.is_finite() && a.hardening >= 0.0 && a.hardening.is_finite() &&
+       a.reference > 0.0 && a.reference.is_finite() && a.rate >= 0.0 && a.rate.is_finite() &&
+       a.exponent >= 1.0 && a.exponent.is_finite()) { return Err("invalid J2/Norton material or dt") }
+  if strain.len() != 6 || !check_history(old.plastic) || !check_history(old.creep) ||
+     !(old.equivalent_plastic >= 0.0 && old.equivalent_plastic.is_finite() &&
+       old.equivalent_creep >= 0.0 && old.equivalent_creep.is_finite()) {
+    return Err("invalid strain or material history")
+  }
+  let mu2 = mat.young/(1.0+nu)
+  let bulk = mat.young/(3.0*(1.0-2.0*nu))
+  let trace = strain[0]+strain[1]+strain[2]
+  let mean = bulk*(trace-3.0*mat.free_strain)
+  let mut direction = Array.filled(6,0.0)
+  let mut norm2 = 0.0
+  for i in 0..<6 {
+    let hydro = if i < 3 { trace/3.0 } else { 0.0 }
+    let s = mu2*(strain[i]-hydro-old.plastic[i]-old.creep[i])
+    direction[i] = s
+    norm2 += s*s
+  }
+  let qtr = (1.5*norm2).sqrt()
+  let y = a.yield_stress + a.hardening*old.equivalent_plastic
+  if !qtr.is_finite() || !mean.is_finite() || !y.is_finite() { return Err("invalid trial stress") }
+  let (q,dp,dc,deriv) = radial(a,dt,qtr,y,1.5*mu2)?
+  let scale = if qtr > 0.0 { q/qtr } else { deriv }
+  let mut plastic = old.plastic
+  let mut creep = old.creep
+  let mut stress = Array.filled(6,0.0)
+  for i in 0..<6 {
+    stress[i] = direction[i]*scale + (if i < 3 { mean } else { 0.0 })
+    if qtr > 0.0 { direction[i] = direction[i]/norm2.sqrt() }
+    plastic[i] = plastic[i] + dp*1.5.sqrt()*direction[i]
+    creep[i] = creep[i] + dc*1.5.sqrt()*direction[i]
+  }
+  // Consistent tangent = volumetric + transverse and radial deviatoric parts.
+  let mut tangent: Array[F64] = []
+  for i in 0..<6 {
+    for j in 0..<6 {
+      let vol = if i < 3 && j < 3 { 1.0 } else { 0.0 }
+      let dev = (if i == j { 1.0 } else { 0.0 }) - vol/3.0
+      let v = bulk*vol + mu2*(scale*dev+(deriv-scale)*direction[i]*direction[j])
+      if !v.is_finite() { return Err("invalid material tangent") }
+      tangent = tangent.push(v)
+    }
+  }
+  let state = History { plastic: plastic, creep: creep, equivalent_plastic: old.equivalent_plastic+dp,
+                        equivalent_creep: old.equivalent_creep+dc }
+  let s = solid.Stress { xx: stress[0], yy: stress[1], zz: stress[2],
+                         xy: stress[3]/2.0.sqrt(), yz: stress[4]/2.0.sqrt(), xz: stress[5]/2.0.sqrt(),
+                         mean: mean, mises: q }
+  Ok(Response { stress: s, history: state, mandel: stress, tangent: tangent })
+}

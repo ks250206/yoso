@@ -1,0 +1,113 @@
+import std.math
+import std.sparse as sp
+import fem
+import nonlinear as nl
+import boundary
+
+/// Exchange current density in A/m² at reference K, activation in J/mol.
+pub struct Kinetics {
+  pub exchange: F64, pub alpha: F64, pub electrons: Int,
+  pub activation: F64, pub reference: F64,
+}
+
+pub struct Electrode {
+  pub faces: Array[boundary.Facet], pub metal: F64, pub equilibrium: F64, pub law: Kinetics,
+}
+
+pub struct Rate { pub current: F64, pub slope: F64, pub heat: F64 }
+
+pub fn arrhenius(base: F64, activation: F64, reference: F64, temperature: F64) -> Result[F64,String] {
+  if !(base > 0.0 && base.is_finite() && activation >= 0.0 && activation.is_finite() &&
+       reference > 0.0 && reference.is_finite() && temperature > 0.0 && temperature.is_finite()) {
+    return Err("invalid Arrhenius input")
+  }
+  let k = base * ((activation/8.314462618)*(1.0/reference-1.0/temperature)).exp()
+  if !k.is_finite() || k <= 0.0 { return Err("Arrhenius coefficient outside numerical range") }
+  Ok(k)
+}
+
+/// Positive current enters the electrolyte. eta = metal - solution - equilibrium.
+pub fn butler_volmer(law: Kinetics, eta: F64, temperature: F64) -> Result[Rate,String] {
+  if !eta.is_finite() || law.electrons < 1 || !(law.alpha > 0.0 && law.alpha < 1.0) {
+    return Err("invalid Butler-Volmer parameters")
+  }
+  let j0 = arrhenius(law.exchange,law.activation,law.reference,temperature)?
+  let factor = law.electrons.to_f64()*96485.33212/(8.314462618*temperature)
+  let a = law.alpha*factor*eta
+  let b = (law.alpha-1.0)*factor*eta
+  let j = j0*(math.expm1(a)?-math.expm1(b)?)
+  let slope = j0*factor*(law.alpha*a.exp()+(1.0-law.alpha)*b.exp())
+  let heat = j*eta
+  if !heat.is_finite() || !slope.is_finite() || slope <= 0.0 { return Err("invalid electrode rate") }
+  Ok(Rate { current: j, slope: slope, heat: heat })
+}
+
+pub struct Electric {
+  pub field: fem.Field, pub currents: Array[F64], pub interface_heat: Array[F64],
+  pub residual: F64, pub backtracks: Int,
+}
+
+struct Surface {
+  current: Array[F64], tangent: Array[F64], heat: Array[F64], totals: Array[F64],
+}
+
+/// Vertex quadrature gives diagonal positive boundary tangents. Corner
+/// contributions from adjacent facets are weighted by their own areas.
+fn surface(electrodes: Array[Electrode], temp: Array[F64], u: Array[F64]) -> Result[Surface,String] {
+  let mut current = Array.filled(u.len(),0.0)
+  let mut tangent = Array.filled(u.len(),0.0)
+  let mut heat = Array.filled(u.len(),0.0)
+  let mut totals: Array[F64] = []
+  for el in electrodes {
+    let mut total = 0.0
+    for face in el.faces {
+      let w = face.measure / face.nodes.len().to_f64()
+      for i in face.nodes {
+        let rate = butler_volmer(el.law,el.metal-u[i]-el.equilibrium,temp[i])?
+        current[i] = current[i] + w*rate.current
+        tangent[i] = tangent[i] + w*rate.slope
+        heat[i] = heat[i] + w*rate.heat
+        total += w*rate.current
+      }
+    }
+    totals = totals.push(total)
+  }
+  Ok(Surface { current: current, tangent: tangent, heat: heat, totals: totals })
+}
+
+fn linearize(a: sp.CSR, electrodes: Array[Electrode], temp: Array[F64], x: Array[F64]) -> Result[fem.System,String] {
+  let s = surface(electrodes,temp,x)?
+  let mut data = a.values
+  let internal = sp.mul(a,x)?
+  let mut rhs = s.current
+  for i in 0..<x.len() {
+    rhs[i] = rhs[i] - internal[i]
+    for p in a.offsets[i]..<a.offsets[i+1] {
+      if a.columns[p] == i { data[p] = data[p] + s.tangent[i] }
+    }
+  }
+  Ok(fem.System { stiffness: sp.csr(a.rows,a.cols,a.offsets,a.columns,data)?, load: rhs })
+}
+
+pub fn electrode_solve(m: fem.Mesh, conductivity: Array[F64], temp: Array[F64], electrodes: Array[Electrode],
+                       fixed: Array[fem.Fixed], initial: Array[F64], tol: nl.Tolerance) -> Result[Electric,String] {
+  let n = m.vertices().len()
+  if temp.len() != n || initial.len() != n { return Err("expected nodal temperature and potential") }
+  for t in temp { if !(t > 0.0 && t.is_finite()) { return Err("expected temperature in K") } }
+  let base = fem.assemble(m,conductivity,Array.filled(m.cells().len(),0.0))?
+  let mut anchors: Array[Int] = []
+  for el in electrodes {
+    if el.faces.len() == 0 { return Err("empty electrode") }
+    for f in el.faces {
+      boundary.check_face(m,f)?
+      for i in f.nodes { anchors = anchors.push(i) }
+    }
+  }
+  fem.check_anchors(base,fixed,anchors)?
+  let evaluate = fn(x: Array[F64]) { linearize(base.stiffness,electrodes,temp,x) }
+  let root = nl.newton(initial,fixed,tol,evaluate)?
+  let s = surface(electrodes,temp,root.values)?
+  let sol = fem.Solution { values: root.values, reactions: root.reactions, iterations: root.iterations }
+  let field = fem.scalar_field(m,conductivity,sol)?
+  Ok(Electric { field: field, currents: s.totals, interface_heat: s.heat, residual: root.residual, backtracks: root.backtracks })
+}

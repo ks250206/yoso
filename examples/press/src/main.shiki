@@ -1,0 +1,47 @@
+import yoso as y
+import std.geometry as g
+
+// A plane-strain strip compressed by a moving rigid platen.
+// The load history and material constants are illustrative, not calibrated.
+async fn main() -> Result[Unit,String] effects { Async, Console } {
+  let args = await Cli.args()?
+  let subdivisions = args.get(0).unwrap_or("1").to_int().ok_or("expected subdivisions")?
+  let penalty = args.get(1).unwrap_or("1e14").to_f64().ok_or("expected contact stiffness in Pa/m")?
+  if subdivisions < 1 || subdivisions > 1000 { return Err("subdivisions must be 1..1000") }
+  let m = y.rectangle(0.002,0.001,4,2)?
+  let edges = y.exterior(m)?
+  let top = y.on_plane(m,edges,1,0.001,1e-12)?
+  let base = y.on_plane(m,edges,1,0.0,1e-12)?
+  let fixed = y.prescribe(base,2,1,0.0)?.push(y.fix(0,0.0))
+  let elastic = y.Material { young: 4.9e9, poisson: 0.36, free_strain: 0.0 }
+  let mat = y.Alloy { elastic: elastic, yield_stress: 8e5, hardening: 2e8,
+                      rate: 1e-6, reference: 1e6, exponent: 3.0 }
+  let materials = Array.filled(m.cells().len(),mat)
+  let mut old = y.unloaded(m)
+  let tol = y.Tolerance { absolute: 1e-7, relative: 1e-10, limit: 60 }
+  let mut time = 0.0
+  println("time_s,travel_um,pressure_MPa,plastic,creep,overlap_nm")
+  let mut previous = 0.0
+  for target in [0.1,0.25,0.5,1.0,1.0,1.0,1.0,0.5,0.0] {
+    for j in 1..=subdivisions {
+      let travel = previous+(target-previous)*j.to_f64()/subdivisions.to_f64()
+      let platen = y.Stop { faces: top, normal: g.vec3(0.0,1.0,0.0), offset: 0.001-travel*1e-6, penalty: penalty }
+      let step = y.LoadStep { domain: m, materials: materials, forces: Array.filled(old.u.len(),0.0),
+                              fixed: fixed, stops: [platen], dt: 30.0/subdivisions.to_f64() }
+      let result = y.mechanical_step(step,old,tol)?
+      old = result.state
+      time += step.dt
+      let mut force = 0.0
+      let mut reaction = 0.0
+      for i in 0..<m.vertices().len() {
+        force -= result.contact_forces[2*i+1]
+        reaction += result.solid.reactions[2*i+1]
+      }
+      assert (force-reaction).abs() < 1e-4
+      let state = old.history[0]
+      println(time.to_string()+","+travel.to_string()+","+(force/2000.0).to_string()+","+state.equivalent_plastic.to_string()+","+state.equivalent_creep.to_string()+","+(result.penetration*1e9).to_string())
+    }
+    previous = target
+  }
+  Ok(())
+}

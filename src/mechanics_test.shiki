@@ -1,0 +1,58 @@
+import mechanics as mech
+import solid
+import rheology as r
+import nonlinear as nl
+import boundary as b
+import fem
+import std.geometry as g
+
+@test fn rigid_stop_loading_and_lift_off() -> Result[Unit,String] {
+  let m = fem.rectangle(1.0,1.0,2,2)?
+  let edges = b.exterior(m)?
+  let top = b.on_plane(m,edges,1,1.0,0.0)?
+  let bottom = b.on_plane(m,edges,1,0.0,0.0)?
+  let fixed = b.prescribe(bottom,2,1,0.0)?.push(fem.fix(0,0.0))
+  let e = solid.Material { young: 1000.0, poisson: 0.0, free_strain: 0.0 }
+  let a = r.Alloy { elastic: e, yield_stress: 100.0, hardening: 0.0, reference: 10.0, rate: 0.0, exponent: 1.0 }
+  let wall = mech.Stop { faces: top, normal: g.vec3(0.0,1.0,0.0), offset: 1.001, penalty: 9000.0 }
+  let forces = b.surface_load(m,top,g.vec3(0.0,3.0,0.0),0.0)?
+  let step = mech.LoadStep { domain: m, materials: Array.filled(8,a), forces: forces,
+                             fixed: fixed, stops: [wall], dt: 1.0 }
+  let u = mech.mechanical_step(step,mech.unloaded(m),nl.tolerance())?
+  assert (u.penetration-0.0002).abs() < 1e-10
+  let mut net = 0.0
+  for f in u.contact_forces { net += f }
+  assert (net+1.8).abs() < 1e-8
+  let off = mech.LoadStep { domain: m, materials: step.materials, forces: Array.filled(18,0.0),
+                            fixed: fixed, stops: [wall], dt: 1.0 }
+  let v = mech.mechanical_step(off,u.state,nl.tolerance())?
+  assert v.penetration == 0.0 && v.state.u[17].abs() < 1e-10
+  Ok(())
+}
+
+@test fn solid_plastic_3d() -> Result[Unit,String] {
+  let m = fem.cuboid(1.0,1.0,1.0,1,1,1)?
+  let points = m.vertices()
+  let mut fixed: Array[fem.Fixed] = []
+  for i in 0..<points.len() {
+    let p = points[i]
+    if p.x == 0.0 { fixed = fixed.push(fem.fix(3*i,0.0)) }
+    if p.y == 0.0 { fixed = fixed.push(fem.fix(3*i+1,0.0)) }
+    if p.z == 0.0 { fixed = fixed.push(fem.fix(3*i+2,0.0)) }
+  }
+  let tip = b.on_plane(m,b.exterior(m)?,0,1.0,0.0)?
+  let load = b.surface_load(m,tip,g.vec3(12.0,0.0,0.0),0.0)?
+  let e = solid.Material { young: 1200.0, poisson: 0.2, free_strain: 0.0 }
+  let a = r.Alloy { elastic: e, yield_stress: 10.0, hardening: 500.0, reference: 12.0, rate: 0.0005, exponent: 3.0 }
+  let step = mech.LoadStep { domain: m, materials: Array.filled(6,a), forces: load, fixed: fixed, stops: [], dt: 2.0 }
+  let u = mech.mechanical_step(step,mech.unloaded(m),nl.tolerance())?
+  // Axial strain = sigma/E + (sigma-y)/H + dt*rate = 0.015.
+  assert (u.state.u[21]-0.015).abs() < 1e-8
+  for h in u.state.history {
+    assert (h.equivalent_plastic-0.004).abs() < 1e-8
+    assert (h.equivalent_creep-0.001).abs() < 1e-8
+  }
+  let v = mech.mechanical_step(step,u.state,nl.tolerance())?
+  assert (v.state.u[21]-0.016).abs() < 1e-8
+  Ok(())
+}

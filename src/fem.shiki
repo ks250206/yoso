@@ -240,7 +240,10 @@ pub fn check_anchors(system: System, fixed: Array[Fixed], anchors: Array[Int]) -
 pub fn conduction(m: Mesh, coefficient: Array[F64], source: Array[F64], fixed: Array[Fixed]) -> Result[Field, String] {
   let system = assemble(m, coefficient, source)?
   check_anchors(system,fixed,[])?
-  let sol = system.solve(fixed)?
+  scalar_field(m,coefficient,system.solve(fixed)?)
+}
+
+pub fn scalar_field(m: Mesh, coefficient: Array[F64], sol: Solution) -> Result[Field,String] {
   let values = sol.values
   let mut flux: Array[geo.Vec3] = []
   let mut power: Array[F64] = []

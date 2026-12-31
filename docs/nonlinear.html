@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>非線形 FEM と双方向連成｜yoso 0.3.0</title>
+<link rel="stylesheet" href="style.css">
+<script src="press.js" defer></script>
+<header><nav><a class="brand" href="./">△ yoso</a><a href="#press">圧縮</a><a href="#bv">電極</a><a href="#ion">輸送</a><a href="#solver">解法</a></nav></header>
+<main>
+<p class="tag">YOSO 0.3.0　 /　 SHIKI v0.14.3</p>
+<h1>非線形解析と双方向連成</h1>
+<p>加圧中の応力緩和、界面反応による発熱、イオンの移動に伴う膨張を、3 つの独立した例で検証します。物性値は計算用に仮定しています。特定の Li 試料や電解質の測定結果ではありません。</p>
+<pre>git clone https://github.com/ks250206/yoso
+cd yoso
+shiki --frontend stage0 test --timeout-ms 180000
+cd examples/press
+shiki --frontend stage0 run -- 1 1e14 &gt; result.csv</pre>
+<p>ほかの 2 例は <code>examples/polarization</code> と <code>examples/swelling</code> で <code>shiki --frontend stage0 run</code> を実行します。出力は CSV です。自分のプロジェクトからは <a href="guide.html">導入手順</a>に従い <code>import yoso as y</code> で読み込みます。</p>
+<h2 id="press">01　変位を保つと接触圧はどう変わるか</h2>
+<p>幅 2 mm、高さ 1 mm の薄い試料を平面ひずみでモデル化し、上の剛体板を 120 秒で 1 µm 押し込み、90 秒保持してから戻します。降伏後に押し込み量を一定にしてもクリープが進み、圧力は低下します。除荷で接触が開くと圧力はゼロになります。</p>
+<figure>
+<div class="controls">
+<label>計算条件 <select id="run">
+<option value="press">30 s ／ 10¹⁴ Pa/m</option>
+<option value="press-half">15 s ／ 10¹⁴ Pa/m</option>
+<option value="press-quarter">7.5 s ／ 10¹⁴ Pa/m</option>
+<option value="press-double">15 s ／ 2×10¹⁴ Pa/m</option>
+<option value="press-five">15 s ／ 5×10¹⁴ Pa/m</option>
+</select></label>
+<label>表示量 <select id="quantity">
+<option value="2">平均接触圧 (MPa)</option>
+<option value="1">押し込み量 (µm)</option>
+<option value="3">相当塑性ひずみ</option>
+<option value="4">相当クリープひずみ</option>
+<option value="5">最大食い込み (nm)</option>
+</select></label>
+</div>
+<svg id="graph" viewBox="0 0 720 300" role="img" aria-label="圧縮試験の時系列。薄緑の区間は押し込み量一定" fill="#284b54" font-size="16"></svg>
+<label>観測時刻 <input id="instant" type="range" style="width:72%" min="0" max="8" value="6"></label>
+<p id="readout" aria-live="polite">計算結果を読み込んでいます。</p>
+<figcaption>各点は Shiki の計算値です。ひずみは先頭要素の値です。<a id="csv" href="press.csv" download>表示中の CSV を保存</a> · <a href="https://github.com/ks250206/yoso/blob/main/examples/press/src/main.shiki">ソース</a></figcaption>
+</figure>
+<p>引数は 30 秒区間の分割数と接触剛性です。分割数を増やすと区間内の変位を線形補間します。初期設定では接触圧が 120 秒の 1.1183 MPa から 210 秒の 0.8842 MPa へ低下しました。保持終了時の値を比較します。</p>
+<table><thead><tr><th>時間刻み</th><th>接触剛性 Pa/m</th><th>圧力 MPa</th><th>食い込み nm</th></tr></thead><tbody>
+<tr><td>30 s</td><td>10¹⁴</td><td>0.8842</td><td>8.84</td></tr>
+<tr><td>15 s</td><td>10¹⁴</td><td>0.8755</td><td>8.76</td></tr>
+<tr><td>7.5 s</td><td>10¹⁴</td><td>0.8708</td><td>8.71</td></tr>
+<tr><td>15 s</td><td>2×10¹⁴</td><td>0.8717</td><td>4.36</td></tr>
+<tr><td>15 s</td><td>5×10¹⁴</td><td>0.8694</td><td>1.74</td></tr>
+</tbody></table>
+<p>時間刻みと接触剛性の両方が結果に影響します。剛性を過度に上げると連立系の条件が悪くなります。実測との比較ではメッシュ、時間刻み、許容食い込みを別々に確認してください。</p>
+<h3>材料と接触の API</h3>
+<dl>
+<dt>Alloy ・ update_material(material, old, strain, dt)</dt>
+<dd>Material に J2 初期降伏応力、線形等方硬化係数、Norton 基準応力・基準速度・指数を追加します。応力は Pa、時間は s。rate = 0 でクリープを無効化できます。材料点の初期状態は virgin() です。全ひずみを Mandel 順序 [xx, yy, zz, √2 xy, √2 yz, √2 xz] で渡します。xy などはテンソルせん断ひずみです。tangent は同じ基底の 6×6 行優先配列です。</dd>
+<dt>Stop { faces, normal, offset, penalty }</dt>
+<dd>剛体平面の許容側は n·(X+u) ≤ offset です。単位法線 n は禁止側を向きます。正の超過量に penalty を掛けた圧力を −n 方向に作用させます。面の節点で積分する摩擦なしの片側接触です。接触が開いても剛体運動が残らないように拘束してください。</dd>
+<dt>mechanical_step(step, old, tol)</dt>
+<dd>2D 平面ひずみまたは 3D の微小変形に対応します。LoadStep に各要素の材料、全節点力、全拘束値、剛体面と時間刻みを渡します。初回は unloaded(m)、以後は直前に収束した .state を渡します。反復中は履歴を進めません。.solid から変位・応力・反力、.contact_forces から試料に作用する接触節点力、.penetration から最大食い込みを取得できます。</dd>
+</dl>
+<pre>q + 3G (Δp + Δc) = q_trial
+Δc = Δt · rate · (q / reference)^exponent
+q ≤ yield_stress + hardening · (p_old + Δp)</pre>
+<p>q はミーゼス応力、G はせん断弾性率、Δp と Δc は相当塑性・クリープひずみ増分です。降伏面の内側は Δp = 0、塑性流動時には等号が成立します。両機構を同じ偏差応力方向で陰的に更新し、整合接線を全体の Newton 反復に使います。一定圧力下での粉体の体積塑性や二つの変形体間の摩擦接触は扱いません。</p>
+<h2 id="bv">02　電極反応と温度を同時に解く</h2>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/polarization/src/main.shiki">polarization</a> では 1 mm 離れた電極間の定常電位を解きます。正の電流密度は電極から電解質に入る向きです。電極ごとに金属電位、平衡電位、交換電流密度、移動係数 α と電子数 n を指定します。</p>
+<pre>η = V_metal − φ − E_eq
+x = n F η / (R T)
+j = j₀(T) [exp(αx) − exp(−(1−α)x)]
+k(T) = k_ref exp[(Eₐ/R)(1/T_ref − 1/T)]</pre>
+<p><code>butler_volmer(law,eta,T)</code> は j、解析微分 dj/dη、不可逆発熱 jη を返します。<code>electrode_solve</code> は各境界面の頂点で反応を評価して節点に配分します。currents は電極順の総電流、interface_heat は節点積分済みの発熱です。2D はそれぞれ A/m、W/m です。</p>
+<p><code>electrothermal(problem,initial_v,initial_t,relaxation,electric_tol,thermal_tol)</code> は温度から伝導率と交換電流密度を Arrhenius 式で更新し、電位と電流を解きます。熱源は体積発熱 σ|∇φ|² と界面発熱の全量です。熱伝導を解いた後、温度を電気計算へ戻して収束させます。温度は K、活性化エネルギーは J/mol です。</p>
+<table><thead><tr><th>電圧 V</th><th>300 K 固定 mA/m</th><th>連成 mA/m</th><th>最高温度 K</th></tr></thead><tbody>
+<tr><td>0.10</td><td>17.662</td><td>17.775</td><td>300.222</td></tr>
+<tr><td>0.15</td><td>29.090</td><td>29.547</td><td>300.554</td></tr>
+<tr><td>0.20</td><td>43.309</td><td>44.654</td><td>301.116</td></tr>
+</tbody></table>
+<p>0.20 V の投入電力は 8.931 mW/m。内訳は体積発熱 1.936 mW/m と界面発熱 6.995 mW/m です。両電極の平衡電位は 0 V で、活量を固定しています。濃度過電圧や可逆エントロピー熱は含みません。<a href="polarization.csv" download>全条件の CSV</a></p>
+<h2 id="ion">03　濃度と応力を双方向に連成する</h2>
+<p><a href="https://github.com/ks250206/yoso/blob/main/examples/swelling/src/main.shiki">swelling</a> は幅 100 µm の拘束膜に外部から 10 mV の電位差を与えます。<code>swelling_step</code> は要素平均濃度から各軸の自由膨張ひずみを更新し、力学計算から得た平均応力を節点に投影します。輸送を解いた結果で再び膨張を更新します。</p>
+<pre>ε_chem = Ω (c − c_ref) / 3
+ψ = (z F φ − Ω σ_mean) / (R T)
+J = −D (∇c + c ∇ψ)</pre>
+<p>引張正、Ω は部分モル体積（m³/mol）、c は mol/m³。等温・希薄種・全周遮断の仮定です。各反復では前時刻の濃度と材料履歴から同じ Δt を解き直します。収束後に .mechanics.state と .concentration の両方を次へ渡します。</p>
+<p>初期濃度は 1000 mol/m³。2400 秒後の左下は 1131.43、右下は 877.94 mol/m³ でした。各時刻で領域積分による物質収支を確認しています。電極反応による物質の出入りはこの例には含みません。<a href="swelling.csv" download>輸送結果の CSV</a></p>
+<h2 id="solver">04　独自の非線形問題に使う</h2>
+<p><code>newton(initial,fixed,tol,evaluate)</code> の evaluate は現在の解 x から <code>System { stiffness: J, load: −R }</code> を返します。J = ∂R/∂x です。拘束値を初期状態に適用し、拘束自由度の修正量をゼロにします。更新が残差を十分に減らさなければステップを半分にします。自由度を拘束した後の接線が対称正定値となる問題が対象です。</p>
+<pre>import yoso as y
+
+fn cubic(x: Array[F64]) -&gt; Result[y.System,String] {
+  let a = x[0]
+  let part = y.LocalForm {
+    dofs: [0], matrix: [3.0*a*a], load: [1.0-a*a*a]
+  }
+  y.assemble_forms(1,[part])
+}
+
+fn main() -&gt; Result[Unit,String] effects { Console } {
+  let root = y.newton([0.1],[],y.tolerance(),cubic)?
+  println(root.values[0])
+  Ok(())
+}</pre>
+<p><code>couple(initial,relaxation,tol,sweep)</code> は任意の分割連成に使えます。sweep は物理場を一巡して新しいフィードバック値を返します。緩和係数は 0 より大きく 1 以下にします。判定に使うのは緩和前の差です。返り値 values は最終反復に入力した状態で、対応する解との差が mismatch です。</p>
+<aside>既定の許容値は絶対 10⁻¹⁰、相対 10⁻⁸、反復上限 40 回です。Newton は自由節点の残差最大値を初期値に対して判定し、連成は成分ごとに新旧の絶対値の大きい方を基準にします。力・電流・温度で絶対許容値の単位が変わるため、問題ごとに指定してください。未収束ならエラーが返ります。前の収束状態を保持し、荷重増分や時間刻みを減らして再試行してください。</aside>
+<footer><a href="./">例題一覧</a>　 ·　 <a href="guide.html">汎用 API</a>　 ·　 <a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト</a></footer>
+</main>
+</html>

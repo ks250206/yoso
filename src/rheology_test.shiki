@@ -1,0 +1,51 @@
+import rheology as r
+import solid
+
+fn material(rate: F64, exponent: F64) -> r.Alloy {
+  let e = solid.Material { young: 1200.0, poisson: 0.2, free_strain: 0.0 }
+  r.Alloy { elastic: e, yield_stress: 10.0, hardening: 500.0, reference: 10.0, rate: rate, exponent: exponent }
+}
+
+@test fn plastic_return_and_unloading() -> Result[Unit,String] {
+  let a = material(0.0,1.0)
+  let u = r.update_material(a,r.virgin(),[0.02,0.0,0.0,0.0,0.0,0.0],1.0)?
+  // q_trial=20, 3 mu=1500, H=500, delta p=0.005.
+  assert (u.history.equivalent_plastic-0.005).abs() < 1e-12
+  assert (u.stress.mises-12.5).abs() < 1e-10
+  let v = r.update_material(a,u.history,[0.015,0.0,0.0,0.0,0.0,0.0],1.0)?
+  assert (v.stress.mises-7.5).abs() < 1e-10
+  assert v.history.equivalent_plastic == u.history.equivalent_plastic
+  Ok(())
+}
+
+@test fn norton_relaxation() -> Result[Unit,String] {
+  let a = material(0.001,1.0)
+  let x = [0.008,0.0,0.0,0.0,0.0,0.0]
+  let u = r.update_material(a,r.virgin(),x,2.0)?
+  assert (u.stress.mises-8.0/1.3).abs() < 1e-10
+  let v = r.update_material(a,u.history,x,2.0)?
+  assert (v.stress.mises-8.0/1.69).abs() < 1e-10
+  assert v.history.equivalent_plastic == 0.0
+  assert r.update_material(a,r.virgin(),x,-1.0).is_err()
+  Ok(())
+}
+
+@test fn algorithmic_tangent() -> Result[Unit,String] {
+  let a = material(0.0001,3.0)
+  let x = [0.02,-0.001,0.002,0.005,0.004,0.003]
+  let u = r.update_material(a,r.virgin(),x,1.0)?
+  assert u.history.equivalent_creep > 0.0 && u.history.equivalent_plastic > 0.0
+  for j in 0..<6 {
+    let mut hi = x
+    let mut lo = x
+    hi[j] = x[j]+1e-7
+    lo[j] = x[j]-1e-7
+    let plus = r.update_material(a,r.virgin(),hi,1.0)?
+    let minus = r.update_material(a,r.virgin(),lo,1.0)?
+    for i in 0..<6 {
+      let fd = (plus.mandel[i]-minus.mandel[i])/2e-7
+      assert (fd-u.tangent[6*i+j]).abs() < 1e-5
+    }
+  }
+  Ok(())
+}

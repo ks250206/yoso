@@ -1,0 +1,122 @@
+import fem
+
+pub struct Tolerance { pub absolute: F64, pub relative: F64, pub limit: Int }
+
+pub fn tolerance() -> Tolerance {
+  Tolerance { absolute: 1e-10, relative: 1e-8, limit: 40 }
+}
+
+pub struct Root {
+  pub values: Array[F64], pub reactions: Array[F64],
+  pub iterations: Int, pub residual: F64, pub backtracks: Int,
+}
+
+fn valid(t: Tolerance) -> Bool {
+  t.absolute.is_finite() && t.absolute >= 0.0 && t.relative >= 0.0 &&
+  t.relative < 1.0 && t.relative + t.absolute > 0.0 && t.limit > 0
+}
+
+fn norm(sys: fem.System, locked: Array[Bool]) -> Result[F64,String] {
+  let n = locked.len()
+  if sys.load.len() != n || sys.stiffness.rows != n || sys.stiffness.cols != n {
+    return Err("invalid linearization shape")
+  }
+  let mut r = 0.0
+  for i in 0..<n {
+    if !sys.load[i].is_finite() { return Err("non-finite residual") }
+    if !locked[i] { r = r.max(sys.load[i].abs()) }
+  }
+  Ok(r)
+}
+
+/// Callback returns J = dR/dx and load = -R. J must be SPD on free DOFs.
+/// Trial evaluations must not commit material history.
+pub fn newton(initial: Array[F64], fixed: Array[fem.Fixed], tol: Tolerance,
+              evaluate: fn(Array[F64]) -> Result[fem.System,String]) -> Result[Root,String] {
+  let n = initial.len()
+  if n == 0 || !valid(tol) { return Err("invalid Newton options") }
+  let mut x = initial
+  let mut locked = Array.filled(n,false)
+  let mut zero: Array[fem.Fixed] = []
+  for bc in fixed {
+    let i = bc.dof
+    if i < 0 || i >= n || !bc.value.is_finite() || locked[i] { return Err("invalid Newton constraint") }
+    locked[i] = true
+    zero = zero.push(fem.fix(i,0.0))
+    x[i] = bc.value
+  }
+  for v in x { if !v.is_finite() { return Err("invalid initial state") } }
+  let mut sys = evaluate(x)?
+  let mut r = norm(sys,locked)?
+  let goal = tol.absolute + tol.relative*r
+  let mut cuts = 0
+  for step in 0..=tol.limit {
+    if r <= goal {
+      let mut reactions = sys.load
+      for i in 0..<n { reactions[i] = -reactions[i] }
+      return Ok(Root { values: x, reactions: reactions, iterations: step, residual: r, backtracks: cuts })
+    }
+    if step == tol.limit { break }
+    let delta = sys.solve(zero)?.values
+    let mut alpha = 1.0
+    let mut accepted = false
+    for _ in 0..<24 {
+      let mut trial = x
+      let mut finite = true
+      for i in 0..<n {
+        trial[i] = x[i] + alpha*delta[i]
+        if !trial[i].is_finite() { finite = false }
+      }
+      if finite {
+        match evaluate(trial) {
+          Ok(candidate) => {
+            let next = norm(candidate,locked)?
+            if next <= goal || next <= (1.0-1e-4*alpha)*r {
+              x = trial
+              sys = candidate
+              r = next
+              accepted = true
+            }
+          },
+          Err(_) => {},
+        }
+      }
+      if accepted { break }
+      alpha *= 0.5
+      cuts += 1
+    }
+    if !accepted { return Err("Newton line search failed, residual " + r.to_string()) }
+  }
+  Err("Newton iteration limit, residual " + r.to_string())
+}
+
+pub struct Coupled {
+  pub values: Array[F64], pub iterations: Int, pub mismatch: F64,
+}
+
+/// A sweep solves all subproblems once and returns the updated feedback field.
+/// Test the unrelaxed defect. Returned values are the input of the final sweep.
+pub fn couple(initial: Array[F64], relaxation: F64, tol: Tolerance,
+              sweep: fn(Array[F64]) -> Result[Array[F64],String]) -> Result[Coupled,String] {
+  if !valid(tol) || initial.len() == 0 || !(relaxation > 0.0 && relaxation <= 1.0) {
+    return Err("invalid coupling options")
+  }
+  let mut x = initial
+  for v in x { if !v.is_finite() { return Err("invalid coupling state") } }
+  let mut defect = 0.0
+  for step in 1..=tol.limit {
+    let y = sweep(x)?
+    if y.len() != x.len() { return Err("feedback size changed") }
+    defect = 0.0
+    let mut converged = true
+    for i in 0..<x.len() {
+      let diff = (y[i]-x[i]).abs()
+      if !diff.is_finite() { return Err("non-finite feedback") }
+      defect = defect.max(diff)
+      if diff > tol.absolute + tol.relative*y[i].abs().max(x[i].abs()) { converged = false }
+    }
+    if converged { return Ok(Coupled { values: x, iterations: step, mismatch: defect }) }
+    for i in 0..<x.len() { x[i] = x[i]+relaxation*(y[i]-x[i]) }
+  }
+  Err("coupling iteration limit, mismatch " + defect.to_string())
+}

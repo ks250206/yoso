@@ -1,0 +1,58 @@
+import fem
+import diffusion as p
+import nonlinear as nl
+import electrode as el
+
+/// Bulk conductivity at reference temperature, activation energy J/mol, thermal conductivity W/(m K).
+pub struct Conductor {
+  pub sigma: F64, pub reference: F64, pub activation: F64, pub thermal: F64,
+}
+
+pub struct CellProblem {
+  pub domain: fem.Mesh, pub materials: Array[Conductor],
+  pub electrodes: Array[el.Electrode], pub voltage: Array[fem.Fixed],
+  pub cooling: Array[p.Exchange], pub temperature: Array[fem.Fixed],
+}
+
+pub struct Electrothermal {
+  pub electric: el.Electric, pub heat: fem.Field, pub feedback: nl.Coupled,
+}
+
+fn sweep(problem: CellProblem, t: Array[F64], initial: Array[F64], tol: nl.Tolerance) -> Result[(el.Electric,fem.Field),String] {
+  let m = problem.domain
+  let cells = m.cells()
+  let mut sigma: Array[F64] = []
+  for i in 0..<cells.len() {
+    let mat = problem.materials[i]
+    let mut average = 0.0
+    for j in cells[i].nodes { average += t[j]/cells[i].nodes.len().to_f64() }
+    sigma = sigma.push(el.arrhenius(mat.sigma,mat.activation,mat.reference,average)?)
+  }
+  let electric = el.electrode_solve(m,sigma,t,problem.electrodes,problem.voltage,initial,tol)?
+  let mut media: Array[p.Medium] = []
+  for i in 0..<cells.len() {
+    media = media.push(p.Medium { k: p.isotropic(problem.materials[i].thermal), capacity: 0.0,
+                                  reaction: 0.0, source: electric.field.dissipation[i] })
+  }
+  let heat = p.steady_loaded(m,media,problem.cooling,problem.temperature,electric.interface_heat)?
+  for v in heat.values { if v <= 0.0 { return Err("nonpositive temperature in K") } }
+  Ok((electric,heat))
+}
+
+fn temperatures(problem: CellProblem, t: Array[F64], initial: Array[F64], tol: nl.Tolerance) -> Result[Array[F64],String] {
+  let (_, heat) = sweep(problem,t,initial,tol)?
+  Ok(heat.values)
+}
+
+/// Steady electrical/thermal fixed point. Both bulk and interfacial heat
+/// enter the thermal solve. The full irreversible interface heat is retained.
+pub fn electrothermal(problem: CellProblem, initial_v: Array[F64], initial_t: Array[F64],
+                       relaxation: F64, electric_tol: nl.Tolerance, thermal_tol: nl.Tolerance) -> Result[Electrothermal,String] {
+  if problem.materials.len() != problem.domain.cells().len() || initial_t.len() != problem.domain.vertices().len() {
+    return Err("invalid coupled problem shape")
+  }
+  let update = fn(t: Array[F64]) { temperatures(problem,t,initial_v,electric_tol) }
+  let feedback = nl.couple(initial_t,relaxation,thermal_tol,update)?
+  let (electric,heat) = sweep(problem,feedback.values,initial_v,electric_tol)?
+  Ok(Electrothermal { electric: electric, heat: heat, feedback: feedback })
+}
