@@ -1,4 +1,4 @@
-pub import fem.{cuboid, rectangle, Mesh, Element, mesh, System, Solution, Fixed, fix, assemble, conduction, Field}
+pub import fem.{cuboid, rectangle, graded_rectangle, Mesh, Element, mesh, System, Solution, Fixed, fix, assemble, conduction, Field}
 pub import solid.{plane_stress, Material, Stress, Solid, elasticity}
 pub import transport.{mean_stress, drift_step}
 pub import exchange.{Model, gmsh_model, TaggedMesh, gmsh, Scalar, Vector, vtk}
@@ -40,3 +40,4 @@ pub import tooling.{Press, PressState, PressResult, unpressed, press_step}
 pub import reactive.{Reactor, SolutionState, Reaction, diffuse_seed, reactive_step}
 pub import unilateral.{FractureLaw, Energy, Unilateral, unilateral_step}
 pub import battery.{Battery, BatteryState, BatteryControl, BatteryResult, battery_step, battery_until, transfer_battery}
+pub import loading.{LoadingPoint, LoadingCurve, LoadingPrediction, LoadingScore, read_loading, fit_loading, predict_loading, validate_loading}

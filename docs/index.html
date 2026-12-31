@@ -7,16 +7,17 @@
 <script src="plot.js" defer></script>
 <header><nav><a class="brand" href="#">△ yoso</a><a href="#examples">例題</a><a href="guide.html">API</a><a href="#pellet">連成</a><a href="https://github.com/ks250206/yoso">GitHub ↗</a></nav></header>
 <main>
-<p class="tag">SHIKI v0.14.3　 /　 YOSO 1.4.0　 /　 実践ガイド</p>
+<p class="tag">SHIKI v0.14.3　 /　 YOSO 1.5.0　 /　 実践ガイド</p>
 <h1>Shiki で始める有限要素解析</h1>
 <p>yoso（要素）は三角形と四面体を使う純 Shiki の FEM ライブラリです。メッシュの準備、境界条件、方程式の組み立て、結果の評価を複数の物理モデルで共有できます。</p>
-<div class="start"><a href="coupled.html">圧密から Li 電析・変形・破壊まで →</a><a href="bench.html">電気・熱解析を実行 →</a><a href="v1.html">双方向連成・保存と再開 →</a><a href="api.html">公開 API 検索 →</a><a href="research.html">逆解析・輸送・Li 電析と破壊 →</a><a href="advanced.html">高次 FEM・圧密・交流解析 →</a><a href="guide.html">汎用 API ガイド →</a><a href="nonlinear.html">非線形 FEM・双方向連成 →</a><a href="#pellet">ペレットの解析結果 ↓</a></div>
+<div class="start"><a href="loading.html">圧密試験の CSV から物性を同定 →</a><a href="coupled.html">圧密から Li 電析・変形・破壊まで →</a><a href="bench.html">電気・熱解析を実行 →</a><a href="v1.html">双方向連成・保存と再開 →</a><a href="api.html">公開 API 検索 →</a><a href="research.html">逆解析・輸送・Li 電析と破壊 →</a><a href="advanced.html">高次 FEM・圧密・交流解析 →</a><a href="guide.html">汎用 API ガイド →</a><a href="nonlinear.html">非線形 FEM・双方向連成 →</a><a href="#pellet">ペレットの解析結果 ↓</a></div>
 <h2 id="examples">例題を選ぶ</h2>
-<p>各リンクから実行可能なソースに移動できます。<a href="https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3">Shiki v0.14.3</a> をインストールし、下の cooling を例題名に置き換えてください。</p>
+<p>各リンクから実行可能なソースに移動できます。<a href="https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3">Shiki v0.14.3</a> をインストールし、下の cooling を例題名に置き換えてください。loading は <a href="loading.html#input">CSV 読み取り用の実行手順</a>を使います。</p>
 <pre>git clone https://github.com/ks250206/yoso
 cd yoso/examples/cooling
 shiki --frontend stage0 run</pre>
 <table><thead><tr><th>例題</th><th>モデル</th><th>確認する量</th></tr></thead><tbody>
+<tr><td><a href="loading.html#input">loading</a></td><td>圧密中の物性同定</td><td>厚さ・伝導率の予測誤差</td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/closure/src/main.shiki">closure</a></td><td>亀裂閉口</td><td>開口量とエネルギー</td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/electrofracture/src/main.shiki">electrofracture</a></td><td>電析と弾塑性・破壊</td><td>塑性・クリープ・損傷と収支</td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/reactor/src/main.shiki">reactor</a></td><td>多成分輸送と電析</td><td>電荷と物質収支</td></tr>
@@ -154,6 +155,6 @@ fn solve(text: String) -&gt; Result[y.Field, String] {
 </dl>
 <h3>解法と検証</h3>
 <p>CSR 疎行列を組み立て、既知自由度の行と列を消去します。96 自由度以下は Cholesky 分解、それを超える場合は Jacobi 前処理付き共役勾配法（相対許容誤差 10⁻¹⁰、反復上限は自由度の 4 倍）です。極端な材料比や扁平要素では条件が悪化します。剛体運動や材料値を見直し、節点反力と外力の釣り合いも確認してください。</p>
-<footer><a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト ↗</a>　 ·　 yoso 1.4.0　 ·　 MIT</footer>
+<footer><a href="https://github.com/ks250206/yoso/tree/main/src">実装とテスト ↗</a>　 ·　 yoso 1.5.0　 ·　 MIT</footer>
 </main>
 </html>

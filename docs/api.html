@@ -2,16 +2,16 @@
 <html lang="ja">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>公開 API 検索 | yoso 1.4</title>
+<title>公開 API 検索 | yoso 1.5</title>
 <link rel="stylesheet" href="style.css">
 <style>
 .filters{display:flex;gap:10px;flex-wrap:wrap;margin:20px 0}input{flex:1;min-width:140px;padding:10px;border-radius:6px;border:1px solid var(--rule);font:inherit}
 article{border-top:1px solid var(--rule);padding:15px 0}h3{margin:0;font:600 18px monospace;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}article p{font-size:14px}article:target{border-top:3px solid var(--teal)}
 </style>
 <script type="module" src="api.js"></script>
-<header><nav><a class="brand" href="./">△ yoso</a><a href="coupled.html">1.4 ガイド</a><a href="guide.html">基本 API</a><a href="bench.html">解析画面</a></nav></header>
+<header><nav><a class="brand" href="./">△ yoso</a><a href="loading.html">1.5 ガイド</a><a href="guide.html">基本 API</a><a href="bench.html">解析画面</a></nav></header>
 <main>
-<p class="tag">SHIKI v0.14.3　 /　 YOSO 1.4</p>
+<p class="tag">SHIKI v0.14.3　 /　 YOSO 1.5</p>
 <h1>公開 API を検索</h1>
 <p>関数、型、引数名で検索できます。<code>import yoso as y</code> として読み込み、<code>y.rectangle</code> のように呼び出します。宣言内のモジュール名は実装側の表記です。<code>Mesh.cells</code> などはインスタンスのメソッドです。</p>
 <div class="filters"><input type="search" id="search" placeholder="例　cycle_step、Mesh、Array[F64]" aria-label="キーワード"><select aria-label="モジュール" id="module"><option value="">全モジュール</option></select></div>

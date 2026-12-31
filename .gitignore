@@ -2,3 +2,6 @@ target/
 /docs/panel.mjs
 /docs/panel.mjs.map
 /docs/shiki-license.txt
+/examples/loading/data/*
+!/examples/loading/data/tran.csv
+/examples/loading/*.csv

@@ -35,3 +35,18 @@ pub fn compute(text: String) -> Result[Array[F64],String] {
   for j in r.electric.flux { values = values.push(j.norm()) }
   Ok(values)
 }
+
+/// Pressure series adapter. Same calibration and withheld scores as examples/loading.
+pub fn calibrate(text: String) -> Result[Array[F64],String] {
+  let rows = y.read_loading(text)?
+  let a = y.fit_loading(rows)?
+  let score = y.validate_loading(a,rows)?
+  let mut v = [a.strain_limit,a.strain_pressure,a.exponent,a.sigma_limit,a.log_drop,a.sigma_pressure,
+               score.strain_rmse,score.sigma_rmse,score.sigma_mape]
+  for r in rows {
+    let q = y.predict_loading(a,r.pressure_mpa*1e6)?
+    v = v.push(r.pressure_mpa).push(r.validation.to_f64()).push(r.thickness_loss_pct)
+         .push(100.0*(1.0-q.thickness_ratio)).push(0.1*r.conductivity_ms_cm).push(q.conductivity)
+  }
+  Ok(v)
+}

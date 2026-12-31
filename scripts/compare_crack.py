@@ -19,8 +19,11 @@ def elasticity(u, v, w):
     return w.g * (2*mu*ddot(eu, ev) + lam*trace(eu)*trace(ev))
 
 
-def notch(nx):
+def notch(nx, graded=False):
     xy = np.array([(i, j) for j in range(nx+1) for i in range(nx+1)]).T * (6e-6/nx)
+    if graded:
+        t = xy / 3e-6 - 1
+        xy = 3e-6 * (1 + t * (1 + 2 * abs(t)) / 3)
     cells = []
     for j in range(nx):
         for i in range(nx):
@@ -30,10 +33,10 @@ def notch(nx):
     mesh = MeshTri(xy, np.array(cells).T)
     scalar = Basis(mesh, ElementTriP1())
     vec = Basis(mesh, ElementVector(ElementTriP1()))
-    fixed = np.r_[1, 2*np.where((xy[0]<1e-7) | (xy[0]>5.9e-6))[0]]
+    fixed = np.r_[1, 2*np.where((xy[0]<1e-14) | (xy[0]>6e-6-1e-14))[0]]
     values = np.zeros(vec.N)
     values[::2] = 0.0005*xy[0]
-    seed = np.where((abs(xy[0]-3e-6)<1e-8) & (xy[1]<3.1e-6))[0]
+    seed = np.where((abs(xy[0]-3e-6)<1e-8) & (xy[1]<3e-6+1e-14))[0]
     d = np.zeros(scalar.N)
     d[seed] = 1
     k = gc*length*asm(laplace,scalar)
@@ -54,7 +57,9 @@ def notch(nx):
         system = k+diags(rhs+lump(gc/length))
         trial = solve(*condense(system,rhs,x=d.copy(),D=seed))
         if np.max(abs(trial-d)) < 1e-11:
-            return trial[(2*nx//3)*(nx+1)+nx//2]
+            probe = np.argmin(((xy - np.array([[3e-6], [4e-6]]))**2).sum(axis=0))
+            assert abs(xy[1, probe] - 4e-6) < 1e-14
+            return trial[probe]
         d = trial
     raise ArithmeticError('staggered solve did not converge')
 
@@ -69,3 +74,14 @@ with open('docs/experiments/meshes.csv') as f:
         expected = notch(n)
         print(f'{n},{d},{expected},{abs(d-expected):.4e}')
         assert abs(d-expected) < 1e-7
+
+# The graded studies use a different node index for the same physical probe.
+with open('docs/refinement.csv') as f:
+    for row in csv.DictReader(f):
+        if row['mode'] != 'graded' or float(row['dt_s']) != 1:
+            continue
+        n = int(row['nx'])
+        expected = notch(n, graded=True)
+        difference = abs(float(row['d_initial']) - expected)
+        print(f'graded n={n}: initial damage difference {difference:.4e}')
+        assert difference < 1e-7

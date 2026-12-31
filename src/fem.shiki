@@ -143,7 +143,9 @@ impl System {
       }
       if nonzero {
         let k = sp.csr(n, n, a.offsets, a.columns, entries)?
-        let sol = sp.cg(k, b, 1e-10, 4 * n, sp.Preconditioner.Jacobi)?
+        // Shiki v0.14.3 rejects max_iter above 1,000,000 even for a one-step solve.
+        let limit = if n > 250000 { 1000000 } else { 4*n }
+        let sol = sp.cg(k, b, 1e-10, limit, sp.Preconditioner.Jacobi)?
         if !(sol.relative_residual <= 1e-9) { return Err("CG did not converge") }
         x = sol.x
         iterations = sol.iterations
@@ -261,12 +263,28 @@ pub fn scalar_field(m: Mesh, coefficient: Array[F64], sol: Solution) -> Result[F
 
 /// Structured convenience mesh, with row-major node numbers from the lower left.
 pub fn rectangle(width: F64, height: F64, nx: Int, ny: Int) -> Result[Mesh, String] {
+  graded_rectangle(width,height,nx,ny,1.0)
+}
+
+// Distance from the central axis, interpolated between linear and quadratic.
+fn coordinate(i: Int, n: Int, length: F64, ratio: F64) -> F64 {
+  if ratio == 1.0 { return length * i.to_f64() / n.to_f64() }
+  let s = (2*i-n).to_f64()/n.to_f64()
+  0.5*length*(1.0+s*(ratio+(1.0-ratio)*s.abs()))
+}
+
+/// P1 rectangle with smaller intervals along its two central axes.
+/// ratio is the slope at the center relative to a uniform grid, in (0,1].
+pub fn graded_rectangle(width: F64, height: F64, nx: Int, ny: Int, ratio: F64) -> Result[Mesh,String] {
+  if !(ratio > 0.0 && ratio <= 1.0 && width.is_finite() && height.is_finite()) {
+    return Err("invalid mesh grading")
+  }
   if nx < 1 || ny < 1 || !(width > 0.0 && height > 0.0) { return Err("invalid rectangle") }
   let mut points: Array[geo.Vec3] = []
   let mut cells: Array[Array[Int]] = []
   for j in 0..=ny {
     for i in 0..=nx {
-      points = points.push(geo.vec3(width * i.to_f64() / nx.to_f64(), height * j.to_f64() / ny.to_f64(), 0.0))
+      points = points.push(geo.vec3(coordinate(i,nx,width,ratio),coordinate(j,ny,height,ratio),0.0))
       if i < nx && j < ny {
         let a = j * (nx + 1) + i
         let b = a + nx + 1

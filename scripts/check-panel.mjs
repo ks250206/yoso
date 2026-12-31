@@ -20,3 +20,17 @@ for(const [nx,ny] of [[4,2],[16,8]]) {
   });
   console.log('Shiki vs JS verified on '+rows.length+' nodes');
 }
+
+import {calibrate} from '../docs/panel.mjs';
+import {readFileSync} from 'node:fs';
+const input=readFileSync('examples/loading/data/tran.csv','utf8');
+const sample=readFileSync('docs/tran.csv','utf8');
+assert.equal(sample,input);
+assert.equal(calibrate('wrong,units\n0,2').tag,'Err');
+const result=calibrate(input);
+assert.equal(result.tag,'Ok',result.error);
+const reference=readFileSync('docs/experiments/loading.csv','utf8').trim().split('\n').slice(1)
+  .flatMap(line=>line.split(',').slice(0,6).map(Number));
+assert.equal(result.value.length,9+reference.length);
+reference.forEach((v,i)=>assert.ok(Math.abs(result.value[i+9]-v)<1e-7));
+console.log('Loading calibration matched the interpreter on '+reference.length/6+' observations');

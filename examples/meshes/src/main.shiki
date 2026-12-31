@@ -1,8 +1,8 @@
 import yoso as y
 
 // Compare fixed physical probes across mesh sizes and time steps.
-fn run_cycle(gain: F64, nx: Int, dt: F64, steps: Int) -> Result[Unit,String] effects { Console } {
-  let m = y.rectangle(6e-6,6e-6,nx,nx)?
+fn run_cycle(graded: Bool, gain: F64, nx: Int, dt: F64, steps: Int) -> Result[Unit,String] effects { Console } {
+  let m = y.graded_rectangle(6e-6,6e-6,nx,nx,if graded { 1.0/3.0 } else { 1.0 })?
   let pts = m.vertices()
   let n = pts.len()
   let count = m.cells().len()
@@ -15,9 +15,9 @@ fn run_cycle(gain: F64, nx: Int, dt: F64, steps: Int) -> Result[Unit,String] eff
     let h = pts[i].y*1e6
     let bump = (-0.5*(x-3.0)*(x-3.0)).exp()
     seed[i] = 1.0/(1.0+((h-1.5-bump)*2.0).exp())
-    if (x-3.0).abs() < 0.01 && h < 3.1 { damage[i] = 1.0 }
-    if x < 0.1 || x > 5.9 { support = support.push(y.fix(2*i,0.0005*pts[i].x)) }
-    if h > 5.9 { bc = bc.push(y.fix(i,0.0)) }
+    if i%(nx+1) == nx/2 && i/(nx+1) <= nx/2 { damage[i] = 1.0 }
+    if i%(nx+1) == 0 || i%(nx+1) == nx { support = support.push(y.fix(2*i,0.0005*pts[i].x)) }
+    if i/(nx+1) == nx { bc = bc.push(y.fix(i,0.0)) }
   }
   let mat = y.Material { young: 5e10, poisson: 0.25, free_strain: 0.0 }
   let body = y.Brittle { materials: Array.filled(count,mat), gc: 5.0, length: 1.5e-6, residual: 0.001 }
@@ -36,7 +36,9 @@ fn run_cycle(gain: F64, nx: Int, dt: F64, steps: Int) -> Result[Unit,String] eff
   let etol = y.Tolerance { absolute: 1e-13, relative: 1e-9, limit: 30 }
   let tol = y.Tolerance { absolute: 1e-7, relative: 0.0, limit: 60 }
   let tip = nx/2*(nx+1)+nx/2
-  let ahead = 2*nx/3*(nx+1)+nx/2
+  let row = if graded { 3*nx/4 } else { 2*nx/3 }
+  let ahead = row*(nx+1)+nx/2
+  assert (pts[ahead].y-4e-6).abs() < 1e-16 && (pts[ahead].x-3e-6).abs() < 1e-16
   let d0 = pre.state.damage[ahead]
   for step in 0..<steps {
     let r = y.cycle_step(m,a,old,-0.04,dt,1.0,etol,tol,tol)?
@@ -51,12 +53,22 @@ fn run_cycle(gain: F64, nx: Int, dt: F64, steps: Int) -> Result[Unit,String] eff
 async fn main() -> Result[Unit,String] effects { Async, Console } {
   let args = await Cli.args()?
   println("nx,dt_s,d_initial,d_final,metal,charge")
-  run_cycle(1.5,6,1.0,5)?
-  run_cycle(1.5,6,0.5,10)?
-  run_cycle(1.5,12,1.0,5)?
-  if args.get(0).unwrap_or("") == "fine" {
-    run_cycle(1.5,6,0.25,20)?
-    run_cycle(1.5,24,1.0,5)?
+  let mode = args.get(0).unwrap_or("")
+  if mode == "graded" || mode == "grid" {
+    let nx = args.get(1).unwrap_or("24").to_int().ok_or("expected grid size")?
+    let divisor = if mode == "graded" { 4 } else { 6 }
+    if nx < divisor || nx%divisor != 0 { return Err("expected a multiple of "+divisor.to_string()) }
+    let steps = args.get(2).unwrap_or("5").to_int().ok_or("expected step count")?
+    if steps < 1 { return Err("expected positive step count") }
+    return run_cycle(mode == "graded",1.5,nx,5.0/steps.to_f64(),steps)
+  }
+  if mode != "" && mode != "fine" { return Err("expected grid, graded or fine") }
+  run_cycle(false,1.5,6,1.0,5)?
+  run_cycle(false,1.5,6,0.5,10)?
+  run_cycle(false,1.5,12,1.0,5)?
+  if mode == "fine" {
+    run_cycle(false,1.5,6,0.25,20)?
+    run_cycle(false,1.5,24,1.0,5)?
   }
   Ok(())
 }

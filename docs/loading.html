@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>圧密試験の物性同定とメッシュ収束 | yoso 1.5</title>
+<link rel="stylesheet" href="style.css">
+<style>
+button{font:inherit;font-weight:600;cursor:pointer;background:white;color:var(--teal);border:1px solid var(--teal);padding:7px 14px;border-radius:7px}
+#open{background:var(--teal);color:white}
+#plot{width:100%;display:block;font:16px system-ui;fill:var(--ink)}
+#params, #status, #residual, .key{font-size:14px;overflow-wrap:anywhere}
+#status{margin:14px 0;color:var(--teal)}
+#score{font-size:clamp(16px,2.4vw,21px);display:block}
+#params{padding:12px;background:#ebf4f1;border-radius:6px}
+details{margin:1em 0}summary{cursor:pointer;color:var(--teal)}
+.scroll{overflow:auto}table{white-space:nowrap}#results p{margin:6px 0}
+@media(max-width:540px){#plot{font-size:21px}figure{padding:6px}#plot text{font-variant-numeric:tabular-nums}}
+</style>
+<script type="module" src="loading.js"></script>
+<header><nav><a class="brand" href="./">△ yoso</a><a href="#input">CSV</a><a href="#mesh">収束</a><a href="api.html">API</a></nav></header>
+<main>
+<p class="tag">YOSO 1.5.0　 /　 SHIKI v0.14.3</p>
+<h1>圧密試験から厚さと伝導率を推定する</h1>
+<p>圧密圧力を上げたとき、厚さとイオン伝導率はどこで頭打ちになるでしょうか。測定点の一部を検証用に取り分け、残りの点だけで 2 本の曲線を求めます。初期表示は Li₆PS₅Cl テープの論文図から読み取った概算値です。</p>
+<section class="viewer" aria-label="載荷曲線の同定">
+<div class="controls"><button id="open">手元の CSV を開く</button><input id="file" type="file" accept=".csv,text/csv" hidden><button id="reset">論文の例に戻す</button><a href="tran.csv" download>記入例 ↓</a></div>
+<p id="status" role="status">計算モジュールを準備中…</p>
+<div id="results" hidden>
+<b id="score"></b><p id="residual"></p>
+<figure><div class="controls"><select id="field" aria-label="比較する量"><option value="4">イオン伝導率 (S/m)</option><option value="2">厚さ減少率 (%)</option></select>
+<span class="key"><b style="color:#17375c">●</b> 同定　<b style="color:#c5521b">■</b> 検証　<b style="color:#087664">━</b> 予測</span></div>
+<svg id="plot" viewBox="0 0 640 325" role="img" aria-label="圧密圧力に対する測定値と予測値。数値は下の表に掲載"></svg>
+<figcaption>線は各圧力での予測値を結んでいます。誤差はオレンジの検証点だけで集計します。</figcaption></figure>
+<p id="params"></p>
+<details><summary>測定値と予測値の表を開く</summary><div class="scroll"><table><thead><tr><th>MPa</th><th>区分</th><th>減少率 %</th><th>予測 %</th><th>実測 S/m</th><th>予測 S/m</th></tr></thead><tbody id="rows"></tbody></table></div></details>
+<button id="save">比較表を保存 ↓</button></div>
+</section>
+<h2 id="input">手元の試料を調べる</h2>
+<p>CSV はブラウザ内で処理します。選択したファイルの内容はサーバーに送信しません。1 試料・同じ温度の載荷側だけを使い、除荷側は分けてください。</p>
+<pre>pressure_mpa,thickness_loss_pct,conductivity_ms_cm,validation
+100,17.0,0.48,0
+200,20.0,0.74,1</pre>
+<ul>
+<li>圧力は MPa、厚さ減少率は 100 × (1 − h/h₀) で圧縮を正とします。断面積と質量が一定なら、かさ密度の比は h₀/h です。伝導率は mS/cm で入力し、出力では S/m に換算します。</li>
+<li>同定に使う行は 0、検証行は 1 です。異なる圧力の同定点を 4 点以上、範囲内の検証点を 1 点以上用意してください。飽和前から飽和後まで測定します。圧力が 0 以下の行、未測定値や範囲外への外挿は受け付けません。</li>
+<li>厚さと伝導率を別々に最小二乗法で同定します。厚さはひずみ、伝導率は自然対数の残差を使います。どちらも各測定点の重みは同じです。</li>
+</ul>
+<pre>ε(p) = ε∞ [1 − exp(−(p/Pε)ⁿ)]      h = h₀ (1 − ε)
+σ(p) = σ∞ exp[−B exp(−p/Pσ)]</pre>
+<p>これは載荷中の有効物性を表す経験式です。Cam Clay の硬化係数、拡散係数、界面抵抗はこの測定表だけから決定できません。単調に飽和する式のため、高圧での伝導率低下や履歴依存が大きい試料では残差を確認してください。</p>
+<h3>実測値の出典と精度</h3>
+<p>Tran ほか（2025）<a href="https://doi.org/10.1002/adma.202501592">Uni-Axial Densification of Slurry-Casted Li₆PS₅Cl Tapes</a>、<a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC12306411/#adma202501592-fig-0002">図 2k・2l</a> の LWM 4 h、載荷側。<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。図のマーカーを読み取り、厚さ減少率を概ね 0.5 ポイント、伝導率の常用対数を概ね 0.01 単位に丸めて逆変換しました。<a href="https://github.com/ks250206/yoso/blob/main/examples/loading/README.md">読み取り条件</a></p>
+<aside>100〜1,000 MPa のうち 200・500・800 MPa を外して同定すると、検証 3 点の伝導率 MAPE は 4.14%、厚さ減少率 RMSE は 0.96 ポイントです。同じテープ系列内の補間です。グラフの読み取り誤差を含み、別の試料や粉末ペレットへの精度は保証しません。</aside>
+<h3>Shiki で再現する</h3>
+<pre>git clone --branch v1.5.0 https://github.com/ks250206/yoso
+cd yoso/examples/loading
+shiki --frontend stage0 run --policy policy.json -- tran.csv summary
+shiki --frontend stage0 run --policy policy.json -- tran.csv &gt; result.csv</pre>
+<p><a href="api.html#fit_loading">fit_loading</a> の結果を <a href="api.html#predict_loading">predict_loading</a> に渡します。API の圧力は Pa です。CLI では、初期厚さ 100 µm・幅 1 mm・電圧 10 mV の仮想試料に同定結果を適用し、FEM の総電流を一様平板の解析解と比較します。<a href="experiments/loading.csv">電流を含む計算結果</a>の最終列は実測電流ではありません。</p>
+<h2 id="mesh">亀裂先端のメッシュを細かくする</h2>
+<p>上の圧密試験とは独立に、<a href="coupled.html#check">v1.4 の電析・損傷の検証例</a>を再計算しました。初期亀裂先端 (3, 3) µm を通る縦横の軸に節点を寄せ、同じ観測点 (3, 4) µm における損傷増分を比べます。載荷直後から 5 秒間、刻みは 1 秒です。</p>
+<div class="scroll"><table><thead><tr><th>一辺の分割数</th><th>等間隔 Δd ×10³</th><th>不等間隔 Δd ×10³</th></tr></thead>
+<tbody><tr><td>12</td><td>3.4884</td><td>3.7506</td></tr>
+<tr><td>24</td><td>3.8768</td><td>4.2475</td></tr>
+<tr><td>36</td><td>4.0853</td><td>4.4283</td></tr>
+<tr><td>48</td><td>4.2207</td><td>4.5091</td></tr>
+<tr><td>72</td><td>4.3784</td><td>4.5781</td></tr>
+<tr><td>96</td><td>未計算</td><td>4.6074</td></tr></tbody></table></div>
+<p>48 → 72 分割での相対変化は等間隔で +3.74%、不等間隔で +1.53% です。不等間隔の 72 → 96 分割では <b>+0.64%</b> でした。48 分割の不等間隔メッシュで時間刻みだけを半分にすると −0.39% でした。いずれも変更前が分母です。<a href="refinement.csv">全 12 ケースの CSV</a></p>
+<aside>0.64% はこの観測点での隣り合う 2 条件の差です。厳密解に対する誤差や、破壊時刻・最大電流密度の精度を示す値ではありません。72 分割でも 2 種のメッシュ間には約 4.6% の差が残ります。今回の載荷試験データはこの計算には使っていません。</aside>
+<p><a href="api.html#graded_rectangle">graded_rectangle</a> の比率を 1/3 にすると、正規化座標 s ∈ [−1, 1] を s(1+2|s|)/3 に移します。初期亀裂と境界の指定には節点番号を使います。空間座標を一定幅で選ぶと細分化に伴い別の節点まで拘束し得るためです。</p>
+<pre>cd yoso/examples/meshes
+shiki --frontend stage0 run -- grid 48
+shiki --frontend stage0 run -- graded 48
+shiki --frontend stage0 run -- graded 48 10</pre>
+<p>末尾の 10 は 5 秒間のステップ数です。観測点を同じ位置に保つため、等間隔は 6 の倍数、不等間隔は 4 の倍数を指定します。リポジトリ直下で <code>python scripts/mesh_study.py</code> を実行すると全ケースを再計算します。CI では短縮版と scikit-fem による載荷直後の照合を行います。</p>
+<footer><a href="./">全 36 例へ</a>　·　<a href="coupled.html">電析と破壊の連成</a>　·　<a href="https://github.com/ks250206/yoso/blob/main/docs/shiki-notes.md">Shiki 本体への提案と測定条件</a></footer>
+</main></html>

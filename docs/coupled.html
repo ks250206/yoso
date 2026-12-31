@@ -72,6 +72,7 @@ cd yoso
 <figcaption>分割数は一辺の区間数です。各正方形を 2 枚の三角形に分けます。<a href="experiments/meshes.csv">初期値・最終値・金属相分率・電荷</a></figcaption>
 </figure>
 <aside><b>損傷増分はまだメッシュ収束していません。</b> 6 分割を基準にすると 24 分割では約 19.8% 大きくなります。6 分割のまま刻みを 1 秒から 0.25 秒に縮めたときの変化は約 −0.91% でした。新しい材料を比較するときは、着目する位置と物理的な長さ尺度を固定し、空間・時間の両方を細かくして差を確認してください。</aside>
+<p><a href="loading.html#mesh">v1.5 で不等間隔メッシュを追加し、最大 96 分割まで比較しました →</a></p>
 <h3>別の FEM 実装との照合</h3>
 <p>同じ要素分割を使い、scikit-fem で独立に行列を組み立てました。電気・熱の例の最大節点差は <a href="experiments/comparison.csv">電位 2.04×10⁻¹¹ V、温度 2.84×10⁻¹³ K</a>。上の 3 メッシュの載荷直後の観測点では <a href="experiments/notch.csv">損傷の最大差 2.93×10⁻¹¹</a> でした。時刻歴全体の照合、実験値や COMSOL との比較は行っていません。</p>
 <p>以下はリポジトリ直下で実行します。Python は比較検証用です。<a href="https://github.com/ks250206/yoso/blob/main/scripts/compare_crack.py">初期損傷の比較</a>は同梱の meshes.csv を参照します。</p>
@@ -92,5 +93,5 @@ python scripts/compare_crack.py</pre>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/adaptive_device/src/main.shiki">adaptive_device</a></td><td>採用時刻と誤差</td><td><a href="experiments/adaptive_device.csv" aria-label="adaptive_device CSV">CSV</a></td></tr>
 <tr><td><a href="https://github.com/ks250206/yoso/blob/main/examples/meshes/src/main.shiki">meshes</a></td><td>空間・時間分割の影響</td><td><a href="experiments/meshes.csv" aria-label="meshes CSV">CSV</a></td></tr>
 </tbody></table>
-<footer><a href="./">全 35 例へ</a>　·　<a href="advanced.html#eis">EIS 順解析と Zairyo 連携</a>　·　<a href="api.html">公開 API</a></footer>
+<footer><a href="./">全例題へ</a>　·　<a href="advanced.html#eis">EIS 順解析と Zairyo 連携</a>　·　<a href="api.html">公開 API</a></footer>
 </main></html>

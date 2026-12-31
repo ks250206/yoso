@@ -1,11 +1,12 @@
 # yoso（要素）
 
-純 Shiki の汎用有限要素ライブラリ v1.4.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
+純 Shiki の汎用有限要素ライブラリ v1.5.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
 
-[v1.1–1.4 圧密から Li 電析・変形・破壊まで](https://ks250206.github.io/yoso/coupled.html) · [v1.0 ガイド](https://ks250206.github.io/yoso/v1.html) · [公開 API 検索](https://ks250206.github.io/yoso/api.html) · [ブラウザで電気・熱解析](https://ks250206.github.io/yoso/bench.html) · [v0.5–0.7 の実践ガイドと Li 電析ビューア](https://ks250206.github.io/yoso/research.html) · [v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
+[v1.5 圧密試験の CSV から物性を同定](https://ks250206.github.io/yoso/loading.html) · [v1.1–1.4 圧密から Li 電析・変形・破壊まで](https://ks250206.github.io/yoso/coupled.html) · [v1.0 ガイド](https://ks250206.github.io/yoso/v1.html) · [公開 API 検索](https://ks250206.github.io/yoso/api.html) · [ブラウザで電気・熱解析](https://ks250206.github.io/yoso/bench.html) · [v0.5–0.7 の実践ガイドと Li 電析ビューア](https://ks250206.github.io/yoso/research.html) · [v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
 
 | 例題 | 学べること | 検証量 |
 | --- | --- | --- |
+| [loading](examples/loading) | 圧密中の厚さと伝導率の同定 | 検証点の誤差と平板の電流 |
 | [adaptive_device](examples/adaptive_device/src/main.shiki) | 四場連成の自動時間刻み | 局所誤差と物質収支 |
 | [meshes](examples/meshes/src/main.shiki) | 電析・損傷の収束調査 | 分割数と刻み幅への依存性 |
 | [tooling](examples/tooling/src/main.shiki) | 有限変形粉体塑性 | 圧縮・除荷と硬化 |
@@ -56,7 +57,7 @@ cd examples/pellet
 shiki --frontend stage0 run -- 2 1000000 0.01 > result.vtk
 ```
 
-ほかの例題も各ディレクトリで `shiki --frontend stage0 run` を実行できます。press の引数は 30 秒区間の分割数と接触剛性（Pa/m）です。pellet の引数は細分倍率、中央 50% にかける圧力（Pa）、印加電圧（V）。省略時は 1、1 MPa、10 mV。ParaView で result.vtk を開いて Apply を押し、J_A_m2 の Magnitude で着色します。例の物性値は仮定値です。
+[loading](examples/loading) では CSV 読み取りに `shiki --frontend stage0 run --policy policy.json` を使います。ほかの例題も各ディレクトリで `shiki --frontend stage0 run` を実行できます。press の引数は 30 秒区間の分割数と接触剛性（Pa/m）です。pellet の引数は細分倍率、中央 50% にかける圧力（Pa）、印加電圧（V）。省略時は 1、1 MPa、10 mV。ParaView で result.vtk を開いて Apply を押し、J_A_m2 の Magnitude で着色します。例の物性値は仮定値です。
 
 ## 自分のプロジェクトで使う
 
@@ -74,6 +75,12 @@ fn main() -> Result[Unit, String] effects { Console } {
   Ok(())
 }
 ```
+
+## v1.5 の実測比較とメッシュ収束
+
+- [ブラウザで物性同定](https://ks250206.github.io/yoso/loading.html) できます。CSV は端末内で処理します。[Tran ほかの図 2k・2l を読み取った概算値](examples/loading) では、同定 7 点・検証 3 点の伝導率 MAPE が 4.14%、厚さ減少率 RMSE が 0.96 ポイントでした。湿式粉砕 4 時間の Li₆PS₅Cl テープでの補間です。
+- [亀裂先端近傍の細分化](https://ks250206.github.io/yoso/loading.html#mesh) により、48 → 72 分割での損傷増分の変化は等間隔の 3.74% から 1.53% になり、不等間隔の 72 → 96 分割では 0.64% でした。収束判定は観測量ごとに必要です。
+- System.solve の反復数設定を修正し、250,001 自由度の対角系を検証しました。[Shiki 本体への提案と再現手順](docs/shiki-notes.md) に初期値付き CG の測定結果をまとめました。
 
 ## v1.1–1.4 の連成解析
 
@@ -100,6 +107,7 @@ fn main() -> Result[Unit, String] effects { Console } {
 
 | モジュール | 主な API |
 | --- | --- |
+| [loading](src/loading.shiki) | read_loading, fit_loading, predict_loading, validate_loading |
 | [transfer](src/transfer.shiki) | refine_model, inherit_cells, prolong, transfer_mechanics, transfer_cycle |
 | [timeloop](src/timeloop.shiki) | evolve, cycle_until, device_until |
 | [powder](src/powder.shiki) / [tooling](src/tooling.shiki) | Powder, powder_element, Press, unpressed, press_step |
@@ -130,7 +138,7 @@ fn main() -> Result[Unit, String] effects { Console } {
 | [boundary](src/boundary.shiki) | exterior, on_plane, tagged, prescribe, surface_load |
 | [diffusion](src/diffusion.shiki) | Medium, Conductivity, isotropic, inflow, convection, steady, advance, assemble_diffusion |
 | [forms](src/forms.shiki) | LocalForm, assemble_forms, quadrature, integral, probe |
-| [fem](src/fem.shiki) | mesh, rectangle, cuboid, assemble, System.solve, conduction, fix |
+| [fem](src/fem.shiki) | mesh, rectangle, graded_rectangle, cuboid, assemble, System.solve, conduction, fix |
 | [solid](src/solid.shiki) | Material, elasticity, plane_stress, Stress |
 | [transport](src/transport.shiki) | mean_stress, drift_step |
 | [compaction](src/compaction.shiki) | Sample, compact |

@@ -6,7 +6,9 @@ async fn main() -> Result[Unit,String] effects { Async, Console } {
   let args = await Cli.args()?
   let n = args.get(0).unwrap_or("10000").to_int().ok_or("expected size")?
   if n < 3 { return Err("expected at least three nodes") }
-  if args.get(1).unwrap_or("chain") == "grid" { return grid(n) }
+  let mode = args.get(1).unwrap_or("chain")
+  if mode == "grid" || mode == "warm" { return grid(n,mode == "warm") }
+  if args.get(1).unwrap_or("") == "diagonal" { return diagonal(n) }
   if n > 262144 {
     let mut rhs = Array.filled(n-2,0.0)
     rhs[n-3] = 1.0
@@ -43,7 +45,7 @@ async fn main() -> Result[Unit,String] effects { Async, Console } {
 
 // Interior P1 matrix for a square grid cut into right triangles, u=x
 // on the entire perimeter. The boundary was eliminated analytically.
-fn grid(side: Int) -> Result[Unit,String] effects { Console } {
+fn grid(side: Int, warm: Bool) -> Result[Unit,String] effects { Console } {
   if side > 512 { return Err("CSR grid supports at most 512 interior nodes per direction") }
   let n = side*side
   let mut offsets = [0]
@@ -75,6 +77,7 @@ fn grid(side: Int) -> Result[Unit,String] effects { Console } {
   }
   let sys = y.System { stiffness: sp.csr(n,n,offsets,cols,data)?, load: load }
   let s = y.sparse_solve(sys,[],1e-10,2000,false)?
+  if warm { return perturb(sys,s.solution.values,side) }
   let mut err = 0.0
   for i in 0..<n {
     let x = (i%side+1).to_f64()/(side+1).to_f64()
@@ -82,5 +85,47 @@ fn grid(side: Int) -> Result[Unit,String] effects { Console } {
   }
   println(n.to_string()+","+s.solution.iterations.to_string()+","+s.relative_residual.to_string()+","+err.to_string())
   assert err < 1e-6
+  Ok(())
+}
+
+// Exercise the default System.solve path near the CSR dimension limit.
+fn diagonal(n: Int) -> Result[Unit,String] effects { Console } {
+  if n > 262144 { return Err("diagonal exceeds CSR limit") }
+  let mut col: Array[Int] = []
+  for i in 0..<n { col = col.push(i) }
+  let a = sp.csr(n,n,col.push(n),col,Array.filled(n,1.0))?
+  let sys = y.System { stiffness: a, load: Array.filled(n,2.0) }
+  let x = sys.solve([])?
+  assert x.iterations == 1 && x.values[n-1] == 2.0
+  println("large diagonal OK")
+  Ok(())
+}
+
+// Emulate an initial guess with a correction equation. Match the absolute
+// residual target of the direct zero-start run and check the true residual.
+fn perturb(sys: y.System, previous: Array[F64], side: Int) -> Result[Unit,String] effects { Console } {
+  let a = sys.stiffness
+  let n = a.rows
+  let mut b = sys.load
+  b[(side/2)*(side+1)] = b[(side/2)*(side+1)]+0.001
+  let cold = sp.cg(a,b,1e-10,2000,sp.Preconditioner.IC0)?
+  let mut residual = sp.mul(a,previous)?
+  let mut norm = 0.0
+  let mut initial = 0.0
+  for i in 0..<n {
+    residual[i] = b[i]-residual[i]
+    initial += residual[i]*residual[i]
+    norm += b[i]*b[i]
+  }
+  let correction = sp.cg(a,residual,1e-10*(norm/initial).sqrt(),2000,sp.Preconditioner.IC0)?
+  let mut x = previous
+  for i in 0..<n { x[i] = previous[i]+correction.x[i] }
+  let ax = sp.mul(a,x)?
+  let mut error = 0.0
+  for i in 0..<n { error += (ax[i]-b[i])*(ax[i]-b[i]) }
+  let relative = (error/norm).sqrt()
+  assert relative < 1.01e-10 && cold.relative_residual < 1.01e-10
+  println(n.to_string()+","+cold.iterations.to_string()+","+correction.iterations.to_string()+","+
+          cold.relative_residual.to_string()+","+relative.to_string())
   Ok(())
 }

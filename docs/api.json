@@ -348,6 +348,30 @@
     "description": ""
   },
   {
+    "name": "LoadingCurve",
+    "source": "loading",
+    "signature": "pub struct LoadingCurve { pub strain_limit: F64, pub strain_pressure: F64, pub exponent: F64, pub sigma_limit: F64, pub log_drop: F64, pub sigma_pressure: F64, pub minimum: F64, pub maximum: F64, }",
+    "description": "Empirical saturation curves. Pressure in Pa, conductivity in S/m."
+  },
+  {
+    "name": "LoadingPoint",
+    "source": "loading",
+    "signature": "pub struct LoadingPoint { pub pressure_mpa: F64, pub thickness_loss_pct: F64, pub conductivity_ms_cm: F64, pub validation: Int, }",
+    "description": "Monotonic uniaxial loading at fixed temperature. Set validation=1 for withheld data.\nthickness_loss_pct is positive for compression, conductivity_ms_cm is in mS/cm."
+  },
+  {
+    "name": "LoadingPrediction",
+    "source": "loading",
+    "signature": "pub struct LoadingPrediction { pub thickness_ratio: F64, pub conductivity: F64 }",
+    "description": ""
+  },
+  {
+    "name": "LoadingScore",
+    "source": "loading",
+    "signature": "pub struct LoadingScore { pub count: Int, pub strain_rmse: F64, pub sigma_rmse: F64, pub sigma_mape: F64, }",
+    "description": ""
+  },
+  {
     "name": "LocalForm",
     "source": "forms",
     "signature": "pub struct LocalForm { pub dofs: Array[Int], pub matrix: Array[F64], pub load: Array[F64], }",
@@ -924,6 +948,12 @@
     "description": ""
   },
   {
+    "name": "fit_loading",
+    "source": "loading",
+    "signature": "pub fn fit_loading(rows: Array[LoadingPoint]) -> Result[LoadingCurve,String]",
+    "description": "Fit loss in fractional strain and conductivity in log space separately.\nPressures are normalized by the highest training pressure. No validation\nobservation enters normalization, initialization, bounds or residuals."
+  },
+  {
     "name": "fix",
     "source": "fem",
     "signature": "pub fn fix(dof: Int, value: F64) -> Fixed",
@@ -958,6 +988,12 @@
     "source": "exchange",
     "signature": "pub fn gmsh_model(text: String, dim: Int) -> Result[Model, String]",
     "description": ""
+  },
+  {
+    "name": "graded_rectangle",
+    "source": "fem",
+    "signature": "pub fn graded_rectangle(width: F64, height: F64, nx: Int, ny: Int, ratio: F64) -> Result[Mesh,String]",
+    "description": "P1 rectangle with smaller intervals along its two central axes.\nratio is the slope at the center relative to a uniform grid, in (0,1]."
   },
   {
     "name": "grain_step",
@@ -1122,6 +1158,12 @@
     "description": "Plastic logarithmic volume loss. Pressure is Kirchhoff pressure / J."
   },
   {
+    "name": "predict_loading",
+    "source": "loading",
+    "signature": "pub fn predict_loading(a: LoadingCurve, pressure: F64) -> Result[LoadingPrediction,String]",
+    "description": "Predict the compressed thickness divided by initial thickness, and sigma in S/m.\nReject pressure extrapolation. The model has no unloading branch."
+  },
+  {
     "name": "prescribe",
     "source": "boundary",
     "signature": "pub fn prescribe(faces: Array[Facet], components: Int, axis: Int, value: F64) -> Result[Array[fem.Fixed], String]",
@@ -1156,6 +1198,12 @@
     "source": "reactive",
     "signature": "pub fn reactive_step(m: fem.Mesh, a: Reactor, old: SolutionState, stress: Array[F64], damage: Array[F64], bias: F64, dt: F64, relax: F64, tol: nl.Tolerance) -> Result[Reaction,String]",
     "description": "PNP and activity-dependent Butler-Volmer with Faraday-consistent phase change.\ndefect is the signed molar balance per species including external sources."
+  },
+  {
+    "name": "read_loading",
+    "source": "loading",
+    "signature": "pub fn read_loading(text: String) -> Result[Array[LoadingPoint],String]",
+    "description": "Decode a pressure series, rejecting invalid units, nonnumeric or nonphysical entries."
   },
   {
     "name": "read_panel",
@@ -1300,6 +1348,12 @@
     "source": "rheology",
     "signature": "pub fn update_material(a: Alloy, old: History, strain: Array[F64], dt: F64) -> Result[Response,String]",
     "description": "Small-strain implicit material update. Input is total strain, not an increment."
+  },
+  {
+    "name": "validate_loading",
+    "source": "loading",
+    "signature": "pub fn validate_loading(a: LoadingCurve, rows: Array[LoadingPoint]) -> Result[LoadingScore,String]",
+    "description": "Score only validation=1. RMSE units are fractional strain and S/m. MAPE is a fraction."
   },
   {
     "name": "virgin",

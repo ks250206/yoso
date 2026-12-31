@@ -1,0 +1,125 @@
+import study
+
+/// Monotonic uniaxial loading at fixed temperature. Set validation=1 for withheld data.
+/// thickness_loss_pct is positive for compression, conductivity_ms_cm is in mS/cm.
+pub struct LoadingPoint {
+  pub pressure_mpa: F64, pub thickness_loss_pct: F64, pub conductivity_ms_cm: F64, pub validation: Int,
+}
+
+/// Empirical saturation curves. Pressure in Pa, conductivity in S/m.
+pub struct LoadingCurve {
+  pub strain_limit: F64, pub strain_pressure: F64, pub exponent: F64,
+  pub sigma_limit: F64, pub log_drop: F64, pub sigma_pressure: F64,
+  pub minimum: F64, pub maximum: F64,
+}
+
+pub struct LoadingPrediction { pub thickness_ratio: F64, pub conductivity: F64 }
+pub struct LoadingScore {
+  pub count: Int, pub strain_rmse: F64, pub sigma_rmse: F64, pub sigma_mape: F64,
+}
+
+fn check(r: LoadingPoint) -> Result[Unit,String] {
+  if !(r.pressure_mpa > 0.0 && (r.pressure_mpa*1e6).is_finite() &&
+       r.thickness_loss_pct >= 0.0 && r.thickness_loss_pct < 100.0 &&
+       r.conductivity_ms_cm.is_finite() && r.conductivity_ms_cm*0.1 > 0.0 &&
+       (r.validation == 0 || r.validation == 1)) {
+    return Err("expected positive pressure and conductivity, loss in [0,100), validation 0 or 1")
+  }
+  Ok(())
+}
+
+/// Decode a pressure series, rejecting invalid units, nonnumeric or nonphysical entries.
+pub fn read_loading(text: String) -> Result[Array[LoadingPoint],String] {
+  let parsed: Result[Array[LoadingPoint],String] = Csv.decode(text)
+  let rows = parsed?
+  if rows.len() == 0 { return Err("empty pressure series") }
+  for r in rows { check(r)? }
+  Ok(rows)
+}
+
+fn strain(limit: F64, p0: F64, shape: F64, p: F64) -> F64 {
+  limit*(1.0-(-(p/p0).pow(shape)).exp())
+}
+
+fn log_sigma(top: F64, drop: F64, p0: F64, p: F64) -> F64 {
+  top-drop*(-p/p0).exp()
+}
+
+/// Fit loss in fractional strain and conductivity in log space separately.
+/// Pressures are normalized by the highest training pressure. No validation
+/// observation enters normalization, initialization, bounds or residuals.
+pub fn fit_loading(rows: Array[LoadingPoint]) -> Result[LoadingCurve,String] {
+  let mut data: Array[LoadingPoint] = []
+  let mut low = 0.0
+  let mut high = 0.0
+  let mut peak = 0.0
+  let mut loss = 0.0
+  for r in rows {
+    check(r)?
+    if r.validation == 0 {
+      if data.len() == 0 || r.pressure_mpa < low { low = r.pressure_mpa }
+      high = high.max(r.pressure_mpa)
+      peak = peak.max(0.1*r.conductivity_ms_cm)
+      loss = loss.max(0.01*r.thickness_loss_pct)
+      data = data.push(r)
+    }
+  }
+  if data.len() < 4 || low >= high || loss <= 0.0 { return Err("need at least four loading measurements with pressure variation and compaction") }
+  let thickness = fn(x: Array[F64]) -> Result[Array[F64],String] {
+    let mut errors: Array[F64] = []
+    for r in data {
+      errors = errors.push(strain(x[0],x[1],x[2],r.pressure_mpa/high)-0.01*r.thickness_loss_pct)
+    }
+    Ok(errors)
+  }
+  let transport = fn(x: Array[F64]) -> Result[Array[F64],String] {
+    let mut errors: Array[F64] = []
+    for r in data {
+      errors = errors.push(log_sigma(x[0],x[1],x[2],r.pressure_mpa/high)-(0.1*r.conductivity_ms_cm).ln())
+    }
+    Ok(errors)
+  }
+  let top = peak.ln()
+  let a = study.identify([loss.min(0.999999),0.2,1.0],[1e-9,1e-4,0.1],[0.999999,5.0,5.0],1e-8,120,thickness)?.parameters
+  let b = study.identify([top,2.0,0.15],[top-3.0,0.0,1e-4],[top+3.0,40.0,5.0],1e-8,120,transport)?.parameters
+  let curve = LoadingCurve { strain_limit: a[0], strain_pressure: a[1]*high*1e6, exponent: a[2],
+    sigma_limit: b[0].exp(), log_drop: b[1], sigma_pressure: b[2]*high*1e6, minimum: low*1e6, maximum: high*1e6 }
+  let _ = predict_loading(curve,curve.minimum)?
+  Ok(curve)
+}
+
+/// Predict the compressed thickness divided by initial thickness, and sigma in S/m.
+/// Reject pressure extrapolation. The model has no unloading branch.
+pub fn predict_loading(a: LoadingCurve, pressure: F64) -> Result[LoadingPrediction,String] {
+  for v in [a.strain_limit,a.strain_pressure,a.exponent,a.sigma_limit,a.sigma_pressure,a.minimum,a.maximum,pressure] {
+    if !(v > 0.0 && v.is_finite()) { return Err("invalid loading curve or pressure") }
+  }
+  if !(a.strain_limit < 1.0 && a.log_drop >= 0.0 && a.log_drop.is_finite() &&
+       pressure >= a.minimum && pressure <= a.maximum) { return Err("invalid curve or pressure outside fitted range") }
+  let sigma = log_sigma(a.sigma_limit.ln(),a.log_drop,a.sigma_pressure,pressure).exp()
+  if !(sigma > 0.0 && sigma.is_finite()) { return Err("invalid conductivity") }
+  Ok(LoadingPrediction { thickness_ratio: 1.0-strain(a.strain_limit,a.strain_pressure,a.exponent,pressure), conductivity: sigma })
+}
+
+/// Score only validation=1. RMSE units are fractional strain and S/m. MAPE is a fraction.
+pub fn validate_loading(a: LoadingCurve, rows: Array[LoadingPoint]) -> Result[LoadingScore,String] {
+  let mut count = 0
+  let mut e = 0.0
+  let mut s = 0.0
+  let mut relative = 0.0
+  for r in rows {
+    check(r)?
+    if r.validation == 1 {
+      let v = predict_loading(a,1e6*r.pressure_mpa)?
+      let de = 1.0-v.thickness_ratio-0.01*r.thickness_loss_pct
+      let ds = v.conductivity-0.1*r.conductivity_ms_cm
+      e += de*de
+      s += ds*ds
+      relative += ds.abs()/(0.1*r.conductivity_ms_cm)
+      count += 1
+    }
+  }
+  if count == 0 || !(e+s+relative).is_finite() { return Err("missing validation rows or non-finite error") }
+  let n = count.to_f64()
+  Ok(LoadingScore { count: count, strain_rmse: (e/n).sqrt(), sigma_rmse: (s/n).sqrt(), sigma_mape: relative/n })
+}
