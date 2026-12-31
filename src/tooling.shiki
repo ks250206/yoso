@@ -1,0 +1,148 @@
+import fem
+import powder
+import mixed
+import std.geometry as g
+import std.sparse as sp
+import nonlinear as nl
+
+pub struct Press {
+  pub domain: fem.Mesh, pub materials: Array[powder.Powder], pub interfaces: Array[mixed.Interface],
+  pub forces: Array[F64], pub fixed: Array[fem.Fixed],
+}
+pub struct PressState {
+  pub u: Array[F64], pub points: Array[powder.PowderPoint], pub bonds: Array[mixed.InterfaceState],
+}
+pub struct PressResult {
+  pub state: PressState, pub cells: Array[powder.PowderResponse], pub contacts: Array[mixed.Interaction], pub root: nl.Root,
+}
+
+pub fn unpressed(a: Press, bonded: Bool) -> PressState {
+  let mut points: Array[powder.PowderPoint] = []
+  for mat in a.materials { points = points.push(powder.loose(mat)) }
+  let b = mixed.intact()
+  let start = mixed.InterfaceState { damage: if bonded { 0.0 } else { 1.0 }, jump: b.jump, spring: b.spring }
+  PressState { u: Array.filled(a.domain.vertices().len()*a.domain.dimension(),0.0), points: points,
+               bonds: Array.filled(a.interfaces.len(),start) }
+}
+
+fn moved(m: fem.Mesh, x: Array[F64]) -> Array[g.Vec3] {
+  let mut pts = m.vertices()
+  let d = m.dimension()
+  for i in 0..<pts.len() {
+    let z = if d == 3 { x[d*i+2] } else { 0.0 }
+    pts[i] = pts[i].add(g.vec3(x[d*i],x[d*i+1],z))
+  }
+  pts
+}
+
+struct Trial {
+  load: Array[F64], cells: Array[powder.PowderResponse], contacts: Array[mixed.Interaction],
+}
+
+fn trial(a: Press, old: PressState, x: Array[F64]) -> Result[Trial,String] {
+  let m = a.domain
+  let d = m.dimension()
+  let mesh = m.cells()
+  let mut b = a.forces
+  let mut cells: Array[powder.PowderResponse] = []
+  for j in 0..<mesh.len() {
+    let e = mesh[j]
+    let r = powder.powder_element(e,a.materials[j],old.points[j],x)?
+    for i in 0..=d {
+      for k in 0..<d {
+        let id = d*e.nodes[i]+k
+        b[id] = b[id]-r.force[d*i+k]
+      }
+    }
+    cells = cells.push(r)
+  }
+  let mut contacts: Array[mixed.Interaction] = []
+  let before = moved(m,old.u)
+  let current = moved(m,x)
+  for j in 0..<a.interfaces.len() {
+    let law = a.interfaces[j]
+    let c = mixed.interact(m,law,old.bonds[j],before,current)?
+    contacts = contacts.push(c)
+    if c.face < 0 { continue }
+    let v = c.force.to_array()
+    let ids = law.faces[c.face].nodes
+    for k in 0..<d {
+      b[law.node*d+k] = b[law.node*d+k]+v[k]
+      for i in 0..<d {
+        let id = d*ids[i]+k
+        b[id] = b[id]-c.weights[i]*v[k]
+      }
+    }
+  }
+  Ok(Trial { load: b, cells: cells, contacts: contacts })
+}
+
+// The search, cap return and friction are all differentiated together.
+// One-sided differences are used when a trial leaves the material domain.
+fn linearize(a: Press, old: PressState, x: Array[F64], locked: Array[Bool], h: F64) -> Result[fem.System,String] {
+  let n = x.len()
+  let base = trial(a,old,x)?.load
+  let mut rows: Array[Int] = []
+  let mut cols: Array[Int] = []
+  let mut data: Array[F64] = []
+  for j in 0..<n {
+    if locked[j] { continue }
+    let mut plus = x
+    let mut minus = x
+    plus[j] = x[j]+h
+    minus[j] = x[j]-h
+    let mut length = 0.0
+    let upper = match trial(a,old,plus) {
+      Ok(r) => { length += h
+                 r.load },
+      Err(_) => base,
+    }
+    let lower = match trial(a,old,minus) {
+      Ok(r) => { length += h
+                 r.load },
+      Err(_) => base,
+    }
+    if length == 0.0 { return Err("no admissible tangent perturbation") }
+    for i in 0..<n {
+      if !locked[i] && lower[i] != upper[i] {
+        rows = rows.push(i)
+        cols = cols.push(j)
+        data = data.push((lower[i]-upper[i])/length)
+      }
+    }
+  }
+  // Constrained rows are replaced when solving for zero increments.
+  for i in 0..<n {
+    if locked[i] { rows = rows.push(i)
+                   cols = cols.push(i)
+                   data = data.push(1.0) }
+  }
+  if data.len() == 0 { return Err("zero tangent") }
+  Ok(fem.System { stiffness: sp.coo(n,n,rows,cols,data)?, load: base })
+}
+
+/// Total Lagrangian equilibrium for small meshes. Perturbation is a length.
+pub fn press_step(a: Press, old: PressState, h: F64, tol: nl.Tolerance) -> Result[PressResult,String] {
+  let n = a.domain.dimension()*a.domain.vertices().len()
+  if a.forces.len() != n || old.u.len() != n || a.materials.len() != a.domain.cells().len() ||
+     old.points.len() != a.materials.len() || old.bonds.len() != a.interfaces.len() || !(h > 0.0 && h.is_finite()) {
+    return Err("invalid press data")
+  }
+  let mut locked = Array.filled(n,false)
+  for bc in a.fixed {
+    if bc.dof < 0 || bc.dof >= n { return Err("invalid support") }
+    locked[bc.dof] = true
+  }
+  let f = fn(x: Array[F64]) { linearize(a,old,x,locked,h) }
+  let root = nl.solve_root(old.u,a.fixed,tol,f,true)?
+  let end = trial(a,old,root.values)?
+  let mut points: Array[powder.PowderPoint] = []
+  let mut bonds: Array[mixed.InterfaceState] = []
+  for r in end.cells {
+    if r.density > 1.0+1e-10 { return Err("relative density exceeded one") }
+    points = points.push(r.point)
+  }
+  for c in end.contacts { bonds = bonds.push(c.state) }
+  let state = PressState { u: root.values, points: points, bonds: bonds }
+  Ok(PressResult { state: state, cells: end.cells, contacts: end.contacts, root: root })
+}

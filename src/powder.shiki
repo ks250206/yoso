@@ -1,0 +1,131 @@
+import fem
+import cap
+import std.geometry as g
+import std.linalg as la
+
+/// join < 0 selects Modified Cam Clay (hardening = d ln(pc)/d plastic).
+/// Otherwise join is the pressure at the cone/cap junction, and hardening
+/// is the cap pressure increment per unit plastic volumetric compression.
+pub struct Powder {
+  pub law: cap.CamClay, pub initial: F64, pub density: F64, pub join: F64, pub cohesion: F64,
+}
+pub struct PowderPoint { pub metric: Array[F64], pub state: cap.CapState }
+pub struct PowderResponse {
+  pub point: PowderPoint, pub density: F64, pub kirchhoff: Array[F64], pub force: Array[F64],
+}
+
+pub fn loose(a: Powder) -> PowderPoint {
+  PowderPoint { metric: [1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0],
+    state: cap.CapState { pressure: 0.0, q: 0.0, pc: a.initial, plastic: 0.0 } }
+}
+
+// Non-dilatant Drucker-Prager shear branch; associated elliptical cap.
+// Eliminate multiplier from p = pt-K*lambda*(p-join)/(pc-join)^2.
+// pc = pc_old + H*(pt-p)/K. The remaining yield residual increases with p.
+fn project(a: Powder, s: cap.CapState, pt: F64, qt: F64) -> Result[cap.CapState,String] {
+  let l = a.law
+  let k = l.bulk
+  if a.join < 0.0 {
+    let initial = cap.CapState { pressure: 0.0, q: 0.0, pc: s.pc, plastic: s.plastic }
+    if pt < -1e-12*k { return Err("tensile Cam Clay trial") }
+    return cap.cam_clay(l,initial,pt.max(0.0)/k,qt/(3.0*l.shear))
+  }
+  let limit = a.cohesion+l.slope*pt
+  if limit < 0.0 { return Err("tensile failure beyond cone apex") }
+  if pt <= a.join {
+    return Ok(cap.CapState { pressure: pt, q: qt.min(limit), pc: s.pc, plastic: s.plastic })
+  }
+  let height = a.cohesion+l.slope*a.join
+  if !(s.pc > a.join && height > 0.0) { return Err("invalid cap axes") }
+  let mut lo = a.join
+  let mut hi = pt
+  let mut p = pt
+  for _ in 0..<80 {
+    let plastic = (pt-p)/k
+    let pc = s.pc+l.hardening*plastic
+    let width = pc-a.join
+    let lambda = plastic*width*width/(p-a.join)
+    let q = qt/(1.0+3.0*l.shear*lambda/(height*height))
+    let f = ((p-a.join)/width).pow(2.0)+(q/height).pow(2.0)-1.0
+    if f.abs() < 1e-11 || (p == pt && f < 0.0) {
+      return Ok(cap.CapState { pressure: p, q: q, pc: pc, plastic: s.plastic+plastic })
+    }
+    if f > 0.0 { hi = p } else { lo = p }
+    p = 0.5*(lo+hi)
+  }
+  Err("cap projection failed")
+}
+
+// A B A^T, with A stored by row.
+fn push_tensor(a: Array[g.Vec3], b: Array[F64]) -> Array[F64] {
+  let mut out: Array[F64] = []
+  for i in 0..<3 {
+    let v = a[i]
+    let mut row = Array.filled(3,0.0)
+    for j in 0..<3 { row[j] = v.x*b[j]+v.y*b[3+j]+v.z*b[6+j] }
+    let r = g.vec3(row[0],row[1],row[2])
+    for j in 0..<3 { out = out.push(r.dot(a[j])) }
+  }
+  for i in 0..<3 { for j in 0..<i { out[3*i+j] = out[3*j+i] } }
+  out
+}
+
+/// Multiplicative isotropic update in principal logarithmic strain.
+/// metric = inverse plastic right Cauchy-Green tensor. Forces use P=tau F^-T.
+pub fn powder_element(e: fem.Element, a: Powder, old: PowderPoint, x: Array[F64]) -> Result[PowderResponse,String] {
+  let d = e.nodes.len()-1
+  let l = a.law
+  if !(a.initial > 0.0 && a.density >= 0.0 && a.density < 1.0 && l.shear > 0.0 && l.bulk > 0.0 &&
+       l.slope > 0.0 && l.hardening >= 0.0 && a.cohesion >= 0.0 && a.join < a.initial &&
+       old.state.pc > 0.0 && old.metric.len() == 9 && (d == 2 || d == 3) && e.gradients.len() == d+1) {
+    return Err("invalid powder data")
+  }
+  for v in [l.bulk,l.shear,l.slope,l.hardening,a.join,a.initial,a.cohesion,old.state.pc,old.state.plastic] {
+    if !v.is_finite() { return Err("invalid powder parameter") }
+  }
+  let mut f = [g.vec3(1.0,0.0,0.0),g.vec3(0.0,1.0,0.0),g.vec3(0.0,0.0,1.0)]
+  for i in 0..=d {
+    if e.nodes[i] < 0 || e.nodes[i] >= x.len()/d { return Err("invalid displacement") }
+    for j in 0..<d { f[j] = f[j].add(e.gradients[i].scale(x[d*e.nodes[i]+j]-x[d*e.nodes[0]+j])) }
+  }
+  let jac = f[0].dot(f[1].cross(f[2]))
+  if !(jac > 0.0 && jac.is_finite()) { return Err("inverted powder cell") }
+  let invT = [f[1].cross(f[2]).scale(1.0/jac),f[2].cross(f[0]).scale(1.0/jac),f[0].cross(f[1]).scale(1.0/jac)]
+  let inv = [g.vec3(invT[0].x,invT[1].x,invT[2].x),g.vec3(invT[0].y,invT[1].y,invT[2].y),g.vec3(invT[0].z,invT[1].z,invT[2].z)]
+  let eig = la.eigh(la.from_flat(3,3,push_tensor(f,old.metric))?)?
+  let v = eig.vectors.to_flat()
+  let axes = [g.vec3(v[0],v[1],v[2]),g.vec3(v[3],v[4],v[5]),g.vec3(v[6],v[7],v[8])]
+  let mut strain: Array[F64] = []
+  let mut tr = 0.0
+  for z in eig.values {
+    if !(z > 0.0 && z.is_finite()) { return Err("invalid elastic stretch") }
+    strain = strain.push(0.5*z.ln())
+    tr += 0.5*z.ln()
+  }
+  let mut norm = 0.0
+  for i in 0..<3 {
+    strain[i] = strain[i]-tr/3.0
+    norm += strain[i]*strain[i]
+  }
+  let qt = l.shear*(6.0*norm).sqrt()
+  let s = if a.density == 0.0 { cap.CapState { pressure: -l.bulk*tr, q: qt, pc: a.initial, plastic: 0.0 } } else { project(a,old.state,-l.bulk*tr,qt)? }
+  let scale = if qt > 0.0 { s.q/qt } else { 1.0 }
+  let mut tau = Array.filled(9,0.0)
+  let mut be = tau
+  for i in 0..<3 {
+    let dev = strain[i]*scale
+    tau[4*i] = 2.0*l.shear*dev-s.pressure
+    be[4*i] = (2.0*(dev-s.pressure/(3.0*l.bulk))).exp()
+  }
+  let stress = push_tensor(axes,tau)
+  let metric = push_tensor(inv,push_tensor(axes,be))
+  let mut rhs: Array[F64] = []
+  for grad in e.gradients {
+    for i in 0..<d {
+      let mut entry = 0.0
+      for j in 0..<3 { entry += stress[3*i+j]*invT[j].dot(grad) }
+      rhs = rhs.push(e.measure*entry)
+    }
+  }
+  Ok(PowderResponse { point: PowderPoint { metric: metric, state: s }, density: a.density/jac, kirchhoff: stress, force: rhs })
+}

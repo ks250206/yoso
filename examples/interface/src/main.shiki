@@ -1,0 +1,36 @@
+import yoso as y
+import std.geometry as g
+
+fn main() -> Result[Unit,String] effects { Console } {
+  let base = y.rectangle(2.0,1.0,2,1)?
+  let mut nodes = base.vertices()
+  nodes = nodes.push(g.vec3(0.25,1.0,0.0)).push(g.vec3(0.1,1.4,0.0)).push(g.vec3(0.4,1.4,0.0))
+  let m = y.mesh(nodes,[[0,1,4],[0,4,3],[1,2,4],[2,5,4],[6,7,8]])?
+  let mut faces: Array[y.Facet] = []
+  for f in y.exterior(m)? {
+    if f.owner < 4 && f.normal.y > 0.99 { faces = faces.push(f) }
+  }
+  let pair = y.Interface { node: 6, area: 0.3, faces: faces, friction: 0.2, kn: 4000.0, kt: 2000.0,
+                           dn: 0.01, dtan: 0.08, final_ratio: 4.0 }
+  let l = y.CamClay { bulk: 1000.0, shear: 400.0, slope: 1.2, hardening: 0.0 }
+  let mat = y.Powder { law: l, initial: 10.0, density: 0.0, join: 0.0, cohesion: 2.0 }
+  let mut a = y.Press { domain: m, materials: Array.filled(5,mat), interfaces: [pair], forces: Array.filled(18,0.0), fixed: [] }
+  let mut s = y.unpressed(a,true)
+  println("dx,face,gap,Fx,Fy,damage,residual")
+  for dx in [0.0,0.1,0.2,0.4,1.0,1.3] {
+    let dy = if dx < 0.4 { 0.009 } else { -0.02 }
+    let mut bc: Array[y.Fixed] = []
+    for i in 0..<12 { bc = bc.push(y.fix(i,0.0)) }
+    for i in 6..=8 { bc = bc.push(y.fix(2*i,dx)) }
+    bc = bc.push(y.fix(15,dy)).push(y.fix(17,dy))
+    a = y.Press { domain: m, materials: a.materials, interfaces: [pair], forces: a.forces, fixed: bc }
+    let r = y.press_step(a,s,1e-7,y.tolerance())?
+    let c = r.contacts[0]
+    assert c.state.damage >= s.bonds[0].damage && r.root.residual < 1e-5
+    s = r.state
+    println(dx.to_string()+","+c.face.to_string()+","+c.gap.to_string()+","+c.force.x.to_string()+","+
+      c.force.y.to_string()+","+c.state.damage.to_string()+","+r.root.residual.to_string())
+  }
+  assert s.bonds[0].damage == 1.0
+  Ok(())
+}

@@ -1,0 +1,105 @@
+import fem
+import boundary
+import std.geometry as g
+
+/// Slave node with tributary area. Master edges/triangles use outward normals.
+/// dn and dtan are pure-mode separations at onset. final_ratio > 1.
+pub struct Interface {
+  pub node: Int, pub area: F64, pub faces: Array[boundary.Facet], pub friction: F64,
+  pub kn: F64, pub kt: F64, pub dn: F64, pub dtan: F64, pub final_ratio: F64,
+}
+pub struct InterfaceState { pub damage: F64, pub jump: g.Vec3, pub spring: g.Vec3 }
+pub struct Interaction {
+  pub state: InterfaceState, pub gap: F64, pub face: Int, pub weights: Array[F64],
+  pub force: g.Vec3, pub pressure: F64,
+}
+pub fn intact() -> InterfaceState {
+  InterfaceState { damage: 0.0, jump: g.vec3(0.0,0.0,0.0), spring: g.vec3(0.0,0.0,0.0) }
+}
+
+struct Frame { n: g.Vec3, t: g.Vec3, b: g.Vec3 }
+fn frame(m: fem.Mesh, f: boundary.Facet, x: Array[g.Vec3]) -> Result[Frame,String] {
+  let d = m.dimension()
+  let o = x[f.nodes[0]]
+  let u = x[f.nodes[1]].sub(o)
+  let v = if d == 2 { g.vec3(0.0,0.0,1.0) } else { x[f.nodes[2]].sub(o) }
+  let cross = u.cross(v)
+  if !(cross.norm() > 0.0 && cross.norm().is_finite()) { return Err("collapsed contact facet") }
+  let t = u.scale(1.0/u.norm())
+  let mut n = cross.scale(1.0/cross.norm())
+  for i in m.cells()[f.owner].nodes {
+    let mut inside = false
+    for j in f.nodes { if j == i { inside = true } }
+    if !inside && x[i].sub(o).dot(n) > 0.0 { n = n.scale(-1.0) }
+  }
+  Ok(Frame { n: n, t: t, b: n.cross(t) })
+}
+
+fn rotate(v: g.Vec3, a: Frame, b: Frame) -> g.Vec3 {
+  b.t.scale(v.dot(a.t)).add(b.b.scale(v.dot(a.b)))
+}
+
+/// Reproject on every trial. Mixed-mode bilinear cohesion plus Coulomb
+/// friction on the damaged area. Set initial damage to one for dry contact.
+pub fn interact(m: fem.Mesh, a: Interface, old: InterfaceState, before: Array[g.Vec3],
+                x: Array[g.Vec3]) -> Result[Interaction,String] {
+  let d = m.dimension()
+  if before.len() != x.len() || x.len() != m.vertices().len() || a.node < 0 || a.node >= x.len() ||
+     a.faces.len() == 0 || !(old.damage >= 0.0 && old.damage <= 1.0 && a.final_ratio > 1.0 &&
+     a.friction >= 0.0 && a.friction.is_finite() && old.jump.norm().is_finite() && old.spring.norm().is_finite()) {
+    return Err("invalid contact state")
+  }
+  for v in [a.kn,a.kt,a.area,a.dn,a.dtan,a.final_ratio] { if !(v > 0.0 && v.is_finite()) { return Err("invalid contact law") } }
+  let mut face = -1
+  let mut gap = 0.0
+  let mut weights: Array[F64] = []
+  for j in 0..<a.faces.len() {
+    let f = a.faces[j]
+    boundary.check_face(m,f)?
+    for i in f.nodes { if i == a.node { return Err("self contact on adjacent face") } }
+    let basis = frame(m,f,x)?
+    let o = x[f.nodes[0]]
+    let r = x[a.node].sub(o)
+    let u = x[f.nodes[1]].sub(o)
+    let mut w = r.dot(basis.t)/u.norm()
+    let mut z = 0.0
+    if d == 3 {
+      let v = x[f.nodes[2]].sub(o)
+      z = r.dot(basis.b)/v.dot(basis.b)
+      w -= z*v.dot(basis.t)/u.norm()
+    }
+    let h = r.dot(basis.n)
+    if w >= -1e-10 && z >= -1e-10 && w+z <= 1.0+1e-10 && (face < 0 || h.abs() < gap.abs()) {
+      face = j
+      gap = h
+      weights = if d == 3 { [1.0-w-z,w,z] } else { [1.0-w,w] }
+    }
+  }
+  let zero = g.vec3(0.0,0.0,0.0)
+  if face < 0 {
+    if old.damage < 1.0 { return Err("bonded projection left surface; reduce increment or extend master") }
+    return Ok(Interaction { state: InterfaceState { damage: 1.0, spring: zero, jump: zero }, gap: 0.0,
+                             face: -1, weights: [], force: zero, pressure: 0.0 })
+  }
+  let f = a.faces[face]
+  let start = frame(m,f,before)?
+  let now = frame(m,f,x)?
+  let mut rel = before[a.node]
+  for k in 0..<d { rel = rel.sub(before[f.nodes[k]].scale(weights[k])) }
+  let slip = rotate(rel,start,now).scale(-1.0)
+  let jump = rotate(old.jump,start,now).add(slip)
+  let opening = gap.max(0.0)
+  let lambda = ((opening/a.dn).pow(2.0)+jump.dot(jump)/(a.dtan*a.dtan)).sqrt()
+  let mut damage = old.damage
+  if lambda >= a.final_ratio { damage = 1.0 }
+  else if lambda > 1.0 { damage = damage.max(a.final_ratio*(lambda-1.0)/(lambda*(a.final_ratio-1.0))) }
+  let pressure = a.kn*(-gap).max(0.0)
+  let trial = rotate(old.spring,start,now).add(slip)
+  let limit = a.friction*pressure/a.kt
+  let spring = if trial.norm() > limit { trial.scale(limit/trial.norm()) } else { trial }
+  let shear = jump.scale(1.0-damage).add(spring.scale(damage)).scale(a.kt)
+  let force = now.n.scale(pressure-(1.0-damage)*a.kn*opening).sub(shear).scale(a.area)
+  if !force.norm().is_finite() { return Err("contact overflow") }
+  let state = InterfaceState { damage: damage, jump: jump, spring: spring }
+  Ok(Interaction { state: state, gap: gap, face: face, weights: weights, force: force, pressure: pressure })
+}

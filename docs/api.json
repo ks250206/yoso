@@ -240,10 +240,28 @@
     "description": "Mandel components [xx, yy, zz, sqrt(2) xy, sqrt(2) yz, sqrt(2) xz]."
   },
   {
+    "name": "Interaction",
+    "source": "mixed",
+    "signature": "pub struct Interaction { pub state: InterfaceState, pub gap: F64, pub face: Int, pub weights: Array[F64], pub force: g.Vec3, pub pressure: F64, }",
+    "description": ""
+  },
+  {
+    "name": "Interface",
+    "source": "mixed",
+    "signature": "pub struct Interface { pub node: Int, pub area: F64, pub faces: Array[boundary.Facet], pub friction: F64, pub kn: F64, pub kt: F64, pub dn: F64, pub dtan: F64, pub final_ratio: F64, }",
+    "description": "Slave node with tributary area. Master edges/triangles use outward normals.\ndn and dtan are pure-mode separations at onset. final_ratio > 1."
+  },
+  {
     "name": "InterfaceLaw",
     "source": "sliding",
     "signature": "pub struct InterfaceLaw { pub kn: F64, pub kt: F64, pub friction: F64, pub onset: F64, pub separation: F64, }",
     "description": "Oriented open chain. Outward normal points left along the chain."
+  },
+  {
+    "name": "InterfaceState",
+    "source": "mixed",
+    "signature": "pub struct InterfaceState { pub damage: F64, pub jump: g.Vec3, pub spring: g.Vec3 }",
+    "description": ""
   },
   {
     "name": "Ion",
@@ -417,6 +435,42 @@
     "name": "Port",
     "source": "frequency",
     "signature": "pub struct Port { pub faces: Array[boundary.Facet], pub conductance: F64, pub capacitance: F64 }",
+    "description": ""
+  },
+  {
+    "name": "Powder",
+    "source": "powder",
+    "signature": "pub struct Powder { pub law: cap.CamClay, pub initial: F64, pub density: F64, pub join: F64, pub cohesion: F64, }",
+    "description": "join < 0 selects Modified Cam Clay (hardening = d ln(pc)/d plastic).\nOtherwise join is the pressure at the cone/cap junction, and hardening\nis the cap pressure increment per unit plastic volumetric compression."
+  },
+  {
+    "name": "PowderPoint",
+    "source": "powder",
+    "signature": "pub struct PowderPoint { pub metric: Array[F64], pub state: cap.CapState }",
+    "description": ""
+  },
+  {
+    "name": "PowderResponse",
+    "source": "powder",
+    "signature": "pub struct PowderResponse { pub point: PowderPoint, pub density: F64, pub kirchhoff: Array[F64], pub force: Array[F64], }",
+    "description": ""
+  },
+  {
+    "name": "Press",
+    "source": "tooling",
+    "signature": "pub struct Press { pub domain: fem.Mesh, pub materials: Array[powder.Powder], pub interfaces: Array[mixed.Interface], pub forces: Array[F64], pub fixed: Array[fem.Fixed], }",
+    "description": ""
+  },
+  {
+    "name": "PressResult",
+    "source": "tooling",
+    "signature": "pub struct PressResult { pub state: PressState, pub cells: Array[powder.PowderResponse], pub contacts: Array[mixed.Interaction], pub root: nl.Root, }",
+    "description": ""
+  },
+  {
+    "name": "PressState",
+    "source": "tooling",
+    "signature": "pub struct PressState { pub u: Array[F64], pub points: Array[powder.PowderPoint], pub bonds: Array[mixed.InterfaceState], }",
     "description": ""
   },
   {
@@ -870,6 +924,12 @@
     "description": "Piecewise constant cell data, including constitutive histories."
   },
   {
+    "name": "intact",
+    "source": "mixed",
+    "signature": "pub fn intact() -> InterfaceState",
+    "description": ""
+  },
+  {
     "name": "integral",
     "source": "forms",
     "signature": "pub fn integral(m: fem.Mesh, values: Array[F64]) -> Result[F64,String]",
@@ -880,6 +940,12 @@
     "source": "study",
     "signature": "pub fn integrate_time(x0: Array[F64], start: F64, end: F64, opt: TimeControl, step: fn(Array[F64],F64,F64) -> Result[Array[F64],String]) -> Result[Trajectory,String]",
     "description": ""
+  },
+  {
+    "name": "interact",
+    "source": "mixed",
+    "signature": "pub fn interact(m: fem.Mesh, a: Interface, old: InterfaceState, before: Array[g.Vec3], x: Array[g.Vec3]) -> Result[Interaction,String]",
+    "description": "Reproject on every trial. Mixed-mode bilinear cohesion plus Coulomb\nfriction on the damaged area. Set initial damage to one for dry contact."
   },
   {
     "name": "inventory",
@@ -904,6 +970,12 @@
     "source": "frequency",
     "signature": "pub fn linearized_port(faces: Array[boundary.Facet], law: electrode.Kinetics, eta: F64, temp: F64, cdl: F64) -> Result[Port,String]",
     "description": "Differential conductance at the prescribed operating overpotential, S/m²."
+  },
+  {
+    "name": "loose",
+    "source": "powder",
+    "signature": "pub fn loose(a: Powder) -> PowderPoint",
+    "description": ""
   },
   {
     "name": "mean_stress",
@@ -960,6 +1032,12 @@
     "description": "Poisson–Nernst–Planck. sites = 0 disables the shared lattice correction."
   },
   {
+    "name": "powder_element",
+    "source": "powder",
+    "signature": "pub fn powder_element(e: fem.Element, a: Powder, old: PowderPoint, x: Array[F64]) -> Result[PowderResponse,String]",
+    "description": "Multiplicative isotropic update in principal logarithmic strain.\nmetric = inverse plastic right Cauchy-Green tensor. Forces use P=tau F^-T."
+  },
+  {
     "name": "powder_update",
     "source": "finite",
     "signature": "pub fn powder_update(mat: Bulk, previous: F64, jacobian: F64) -> Result[Volume,String]",
@@ -970,6 +1048,12 @@
     "source": "boundary",
     "signature": "pub fn prescribe(faces: Array[Facet], components: Int, axis: Int, value: F64) -> Result[Array[fem.Fixed], String]",
     "description": "Scalar: components=1, axis=0. Vector: components=dimension."
+  },
+  {
+    "name": "press_step",
+    "source": "tooling",
+    "signature": "pub fn press_step(a: Press, old: PressState, h: F64, tol: nl.Tolerance) -> Result[PressResult,String]",
+    "description": "Total Lagrangian equilibrium for small meshes. Perturbation is a length."
   },
   {
     "name": "probe",
@@ -1107,6 +1191,12 @@
     "name": "unloaded",
     "source": "mechanics",
     "signature": "pub fn unloaded(m: fem.Mesh) -> MechanicalState",
+    "description": ""
+  },
+  {
+    "name": "unpressed",
+    "source": "tooling",
+    "signature": "pub fn unpressed(a: Press, bonded: Bool) -> PressState",
     "description": ""
   },
   {

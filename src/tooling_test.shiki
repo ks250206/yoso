@@ -1,0 +1,49 @@
+import fem
+import cap
+import powder
+import mixed
+import boundary
+import std.geometry as g
+
+@test fn isotropic_cap_and_rotation() -> Result[Unit,String] {
+  let m = fem.cuboid(1.0,1.0,1.0,1,1,1)?
+  let law = cap.CamClay { bulk: 1000.0, shear: 300.0, slope: 1.0, hardening: 100.0 }
+  let a = powder.Powder { law: law, initial: 10.0, density: 0.5, join: 5.0, cohesion: 1.0 }
+  let mut x: Array[F64] = []
+  let mut u: Array[F64] = []
+  let stretch = (-0.01).exp()
+  for v in m.vertices() {
+    x = x.push(-stretch*v.y-v.x).push(stretch*v.x-v.y).push((stretch-1.0)*v.z)
+    u = u.push(-v.y-v.x).push(v.x-v.y).push(0.0)
+  }
+  let e = m.cells()[0]
+  let r = powder.powder_element(e,a,powder.loose(a),x)?
+  assert (r.point.state.pressure-13000.0/1100.0).abs() < 1e-8
+  assert r.point.state.q < 1e-9 && r.point.state.plastic > 0.0
+  let b = powder.powder_element(e,a,powder.loose(a),u)?
+  assert b.point.state.pressure.abs() < 1e-8 && b.point.state.q < 1e-9
+  Ok(())
+}
+
+@test fn search_triangle_and_friction() -> Result[Unit,String] {
+  let base = fem.cuboid(1.0,1.0,1.0,1,1,1)?
+  let mut p = base.vertices()
+  p = p.push(g.vec3(0.1,0.8,1.0)).push(g.vec3(0.0,0.7,1.2)).push(g.vec3(0.2,0.7,1.2)).push(g.vec3(0.1,0.9,1.2))
+  let mut ids: Array[Array[Int]] = []
+  for e in base.cells() { ids = ids.push(e.nodes) }
+  let m = fem.mesh(p,ids.push([8,9,10,11]))?
+  let mut faces: Array[boundary.Facet] = []
+  for f in boundary.exterior(m)? { if f.owner < 6 && f.normal.z > 0.99 { faces = faces.push(f) } }
+  let a = mixed.Interface { node: 8, area: 1.0, faces: faces, kn: 1000.0, kt: 500.0,
+    friction: 0.3, dn: 0.01, dtan: 0.1, final_ratio: 3.0 }
+  let first = mixed.interact(m,a,mixed.intact(),p,p)?
+  let mut q = p
+  q[8] = g.vec3(0.8,0.1,0.99)
+  let c = mixed.interact(m,a,first.state,p,q)?
+  assert c.face != first.face && c.face >= 0 && c.state.damage == 1.0
+  assert (c.force.z-10.0).abs() < 1e-9 && (c.force.dot(c.force)-109.0).abs() < 1e-9
+  q[8] = g.vec3(0.18,0.8,1.008)
+  let mode = mixed.interact(m,a,first.state,p,q)?
+  assert mode.state.damage > 0.0 && mode.state.damage < 1.0 && mode.force.z < 0.0
+  Ok(())
+}

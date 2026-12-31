@@ -1,0 +1,23 @@
+import yoso as y
+fn main() -> Result[Unit,String] effects { Console } {
+  let m = y.rectangle(1.0,1.0,1,1)?
+  let fixed = [y.fix(0,0.0),y.fix(1,0.0),y.fix(2,0.0),y.fix(3,0.0),y.fix(4,0.0),y.fix(6,0.0)]
+  println("join,load,p,q,pc,density,plastic,residual")
+  for join in [-1.0,6.0] {
+    let l = y.CamClay { bulk: 1000.0, shear: 400.0, slope: 1.2, hardening: if join < 0.0 { 12.0 } else { 100.0 } }
+    let mat = y.Powder { law: l, initial: 10.0, density: 0.6, join: join, cohesion: 2.0 }
+    let mut press = y.Press { domain: m, materials: [mat,mat], interfaces: [], forces: Array.filled(8,0.0), fixed: fixed }
+    let mut old = y.unpressed(press,false)
+    for load in [5.0,10.0,13.0,14.0,11.0] {
+      press = y.Press { domain: m, materials: [mat,mat], interfaces: [],
+                        forces: [0.0,0.0,0.0,0.0,0.0,-load/2.0,0.0,-load/2.0], fixed: fixed }
+      let r = y.press_step(press,old,1e-7,y.tolerance())?
+      old = r.state
+      let s = old.points[0].state
+      println(join.to_string()+","+load.to_string()+","+s.pressure.to_string()+","+s.q.to_string()+","+s.pc.to_string()+","+
+        r.cells[0].density.to_string()+","+s.plastic.to_string()+","+r.root.residual.to_string())
+    }
+    assert old.points[0].state.plastic > 0.0
+  }
+  Ok(())
+}

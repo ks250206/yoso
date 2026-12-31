@@ -1,3 +1,4 @@
+import iterative
 import fem
 
 pub struct Tolerance { pub absolute: F64, pub relative: F64, pub limit: Int }
@@ -33,6 +34,11 @@ fn norm(sys: fem.System, locked: Array[Bool]) -> Result[F64,String] {
 /// Trial evaluations must not commit material history.
 pub fn newton(initial: Array[F64], fixed: Array[fem.Fixed], tol: Tolerance,
               evaluate: fn(Array[F64]) -> Result[fem.System,String]) -> Result[Root,String] {
+  solve_root(initial,fixed,tol,evaluate,false)
+}
+
+pub fn solve_root(initial: Array[F64], fixed: Array[fem.Fixed], tol: Tolerance,
+                  evaluate: fn(Array[F64]) -> Result[fem.System,String], general: Bool) -> Result[Root,String] {
   let n = initial.len()
   if n == 0 || !valid(tol) { return Err("invalid Newton options") }
   let mut x = initial
@@ -57,7 +63,7 @@ pub fn newton(initial: Array[F64], fixed: Array[fem.Fixed], tol: Tolerance,
       return Ok(Root { values: x, reactions: reactions, iterations: step, residual: r, backtracks: cuts })
     }
     if step == tol.limit { break }
-    let delta = sys.solve(zero)?.values
+    let delta = if general { iterative.general_solve(sys,zero)? } else { sys.solve(zero)?.values }
     let mut alpha = 1.0
     let mut accepted = false
     for _ in 0..<24 {

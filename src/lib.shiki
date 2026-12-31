@@ -34,3 +34,6 @@ pub import cycling.{CycleModel, CycleState, CycleResult, inventory, cycle_step}
 pub import checkpoint.{save_cycle, restore_cycle}
 pub import transfer.{Transfer, refine_model, inherit_cells, prolong, transfer_mechanics, transfer_cycle}
 pub import timeloop.{Evolution, evolve, cycle_until, device_until}
+pub import powder.{Powder, PowderPoint, PowderResponse, loose, powder_element}
+pub import mixed.{Interface, InterfaceState, Interaction, intact, interact}
+pub import tooling.{Press, PressState, PressResult, unpressed, press_step}
