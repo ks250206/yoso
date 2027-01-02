@@ -1,6 +1,6 @@
 # yoso（要素）
 
-純 Shiki の汎用有限要素ライブラリ v1.7.0。Shiki v0.14.3 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
+純 Shiki の汎用有限要素ライブラリ v1.7.0。Shiki v0.15.2 に対応し、外部依存はありません。三角形・四面体の有限要素と疎行列ソルバーを使い、異方性拡散、定常・非定常伝熱、線形弾性、J2 弾塑性、Norton クリープ、剛体平面との接触、電極反応、イオン輸送を解けます。スカラー Poisson は三角形 P4、四面体 P2 まで。P1 ベースの有限変形・粉体圧密、摩擦接触、複素数 FEM、相場法、四場連成も利用できます。
 
 [v1.7 EIS と荷重の反復計算](https://ks250206.github.io/yoso/sweep.html) · [v1.6 前回解と行列の再利用](https://ks250206.github.io/yoso/reuse.html) · [v1.5 圧密試験の CSV から物性を同定](https://ks250206.github.io/yoso/loading.html) · [v1.1–1.4 圧密から Li 電析・変形・破壊まで](https://ks250206.github.io/yoso/coupled.html) · [v1.0 ガイド](https://ks250206.github.io/yoso/v1.html) · [公開 API 検索](https://ks250206.github.io/yoso/api.html) · [ブラウザで電気・熱解析](https://ks250206.github.io/yoso/bench.html) · [v0.5–0.7 の実践ガイドと Li 電析ビューア](https://ks250206.github.io/yoso/research.html) · [v0.4.0 の 10 項目と検証結果](https://ks250206.github.io/yoso/advanced.html) · [日本語ガイド](https://ks250206.github.io/yoso/) · [非線形 FEM・双方向連成](https://ks250206.github.io/yoso/nonlinear.html) · [汎用 API と数値例](https://ks250206.github.io/yoso/guide.html) · [連成解析ビューア](https://ks250206.github.io/yoso/#pellet)
 
@@ -47,7 +47,7 @@
 
 ## 最初の計算
 
-[Shiki v0.14.3](https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3) の CLI を PATH に置きます。Linux x86_64 のインタープリターで検証しています。
+[Shiki v0.15.2](https://github.com/ks250206/shiki-lang/releases/tag/v0.15.2) の CLI を PATH に置きます。Linux x86_64 のインタープリターで検証しています。
 
 ```sh
 git clone https://github.com/ks250206/yoso

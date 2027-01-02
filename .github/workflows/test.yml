@@ -14,12 +14,12 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Install Shiki v0.14.3
+      - name: Install Shiki v0.15.2
         run: |
           cd "$RUNNER_TEMP"
-          pkg=shiki-0.14.3-x86_64-unknown-linux-gnu
-          curl --retry 3 -fsSL "https://github.com/ks250206/shiki-lang/releases/download/v0.14.3/$pkg.zip" -o shiki.zip
-          echo 'e2082277c045bcc45dc8e8f962166479e806009669a1e4b276796da3272549c4  shiki.zip' | sha256sum -c -
+          pkg=shiki-0.15.2-x86_64-unknown-linux-gnu
+          curl --retry 3 -fsSL "https://github.com/ks250206/shiki-lang/releases/download/v0.15.2/$pkg.zip" -o shiki.zip
+          echo '1d0267dce122ad89c2c5f93e027d6d1f836d62ff78d3d51b2ace87492a6845ce  shiki.zip' | sha256sum -c -
           unzip -q shiki.zip
           echo "$RUNNER_TEMP/$pkg" >> "$GITHUB_PATH"
       - name: Verify analytical solutions and examples
